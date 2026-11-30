@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { LIVE_WAIT, liveLine, saysGoodbye, wantsLive } from '../live.mjs';
 
-for (const t of ["Let's talk", "let’s talk about my week", 'Live mode', 'Okay, start a conversation', 'Talk to me', 'can we chat?', "Hey, let's have a chat"]) assert.ok(wantsLive(t), `starts: ${t}`);
+for (const t of ["Let's talk", "let’s talk about my week", 'Live mode', 'Okay, start a conversation', 'Talk to me', 'can we chat?', "Hey, let's have a chat", 'Maya kotha boli', 'cholo kotha boli', 'আচ্ছা কথা বলি']) assert.ok(wantsLive(t), `starts: ${t}`);
 for (const t of ['What time is it?', 'Tell me about live music', 'Remind me to talk to Sam', "I'd talk to the bank"]) assert.ok(!wantsLive(t), `doesn't start: ${t}`);
 
-for (const t of ['Bye', 'bye!', 'Okay thanks, bye.', 'Goodbye Jarvis', "That's all for now", 'thanks that’s all', "We're done", 'Stop talking', 'see you later', 'Good night', 'ok cool see ya', 'Bye bye']) assert.ok(saysGoodbye(t), `ends: ${t}`);
+for (const t of ['Bye', 'bye!', 'Okay thanks, bye.', 'Goodbye Maya', 'Goodbye Jarvis', "That's all for now", 'thanks that’s all', "We're done", 'Stop talking', 'see you later', 'Good night', 'ok cool see ya', 'Bye bye', 'Accha bye Maya', 'Allah hafez', 'pore kotha hobe', 'বাই মায়া', 'আল্লাহ হাফেজ']) assert.ok(saysGoodbye(t), `ends: ${t}`);
 for (const t of ['How do I say bye in French?', 'Say goodbye to my mum for me', "That's all I need to know about Rome, what about Paris?", 'Later today remind me', 'Stop the timer', '']) assert.ok(!saysGoodbye(t), `doesn't end: ${t}`);
 
 assert.equal(liveLine(null), '');

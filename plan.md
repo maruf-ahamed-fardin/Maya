@@ -30,8 +30,8 @@
 - [x] **Step 10:** Maya Personality, Bangla/English/Banglish System Prompt, Greeting & UI Copy (`sidekick.mjs`, `gemini.mjs`, `lite.mjs`, `onboarding/`, `panel/`)
 
 ### Phase 4: "Maya" Wake Word & Voice-First Engine (Steps 11–14)
-- [~] **Step 11:** Sidecar Default Wake Name (`Maya`), Voice-First Defaults (`wakeWord: true`, `replies: 'voice'`) & Default Gemini Voice
-- [ ] **Step 12:** Windows/Linux Wake Engine Upgrade (`voice-win/src/wake.rs`) — standalone `"Maya ..."` + `"Hey Maya"` + phonetic variants + anti-false-trigger guards
+- [x] **Step 11:** Sidecar Default Wake Name (`Maya`), Voice-First Defaults (`wakeWord: true`, `replies: 'voice'`, `tts: 'gemini'`) & Bangla/Banglish Live Conversation (`wakename.mjs`, `live.mjs`)
+- [~] **Step 12:** Windows/Linux Wake Engine Upgrade (`voice-win/src/wake.rs`) — standalone `"Maya ..."` + `"Hey Maya"` + phonetic variants + anti-false-trigger guards
 - [ ] **Step 13:** Live Mode Wake Integration & macOS `voice/main.swift` Wake Sync
 - [ ] **Step 14:** Local Parakeet STT Model Path (`%LOCALAPPDATA%\Maya\models`) & Hands-Free Mic Silence Tuning
 
