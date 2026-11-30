@@ -33,10 +33,10 @@
 - [x] **Step 11:** Sidecar Default Wake Name (`Maya`), Voice-First Defaults (`wakeWord: true`, `replies: 'voice'`, `tts: 'gemini'`) & Bangla/Banglish Live Conversation (`wakename.mjs`, `live.mjs`)
 - [x] **Step 12:** Windows/Linux Wake Engine Upgrade (`voice-win/src/wake.rs`, `main.rs`) — dual-trigger standalone `"Maya ..."` + `"Hey Maya / Hi Maya / Okay Maya"`, phonetic variants (`maiya`/`mya`), and anti-false-positive guards
 - [x] **Step 13:** Live Mode Wake Integration & macOS `voice/main.swift` Wake Sync (`WakeWord` dual-trigger parity)
-- [~] **Step 14:** Local Parakeet STT Model Path (`%LOCALAPPDATA%\Maya\models`) & Hands-Free Mic Silence Tuning
+- [x] **Step 14:** Local Parakeet STT Model Path (`%LOCALAPPDATA%\Maya\models`) & Hands-Free Mic Silence Tuning (`WAKE_PAUSE = 0.55s`, `WAKE_COOLDOWN = 1.2s`)
 
 ### Phase 5: Power Features, Second Brain & Safety (Steps 15–17)
-- [ ] **Step 15:** Second Brain / Personal Notes Folder Integration (`AGENTS.md`, `_context/`, read-only `_raw/`, `.agents/skills/`)
+- [~] **Step 15:** Second Brain / Personal Notes Folder Integration (`AGENTS.md`, `_context/`, read-only `_raw/`, `.agents/skills/`)
 - [ ] **Step 16:** Security & Safety Guardrails Audit (`safety.mjs` protecting `Maya/Data`, `Maya/Skills`, secrets, `HANDS_OFF` apps)
 - [ ] **Step 17:** Free Google AI Studio Starter Configs (`settings.live.example.json`, `settings.classic.example.json`) & Windows Shortcuts
 

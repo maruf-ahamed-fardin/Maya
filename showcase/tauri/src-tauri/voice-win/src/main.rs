@@ -166,10 +166,10 @@ const STALE_ENDS: f64 = 4.0;
 const WAKE_KEEP: f64 = 0.5;
 const WAKE_PREROLL: f64 = 0.3;
 // Something said is read once for the phrase: at its first pause, or this long after it started (the phrase has to
-// come first, so a longer read wouldn't find it anyway).
-const WAKE_PAUSE: f64 = 0.7;
+// come first, so a longer read wouldn't find it anyway). Tuned snappy for "Maya ..." wake commands.
+const WAKE_PAUSE: f64 = 0.55;
 const WAKE_LONGEST: f64 = 2.5;
-const WAKE_COOLDOWN: f64 = 2.0;
+const WAKE_COOLDOWN: f64 = 1.2;
 
 /// The room's steady noise on the level scale, so background noise (a fan, a TV, a busy room) doesn't count as talking
 /// and keep a hands-free take open (#64). It starts at the take's first reading, falls almost at once to a quieter
