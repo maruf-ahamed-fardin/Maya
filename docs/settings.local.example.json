@@ -1,0 +1,23 @@
+{
+  "provider": "local",
+  "model": "qwen2.5:7b",
+  "look": "maya",
+  "wakeWord": true,
+  "wakeName": "Maya",
+  "voice": true,
+  "replies": "text",
+  "tts": "voicestudio",
+  "studioSpeak": "short",
+  "sound": true,
+  "muteWhileTalking": true,
+  "volume": 100,
+  "allowActions": false,
+  "skipAllow": false,
+  "secondBrain": "~/Notes",
+  "keys": {
+    "talk": ["control", "option"],
+    "summon": "Control+Shift+KeyS",
+    "snap": "Control+Shift+KeyA",
+    "list": "Control+Shift+KeyL"
+  }
+}

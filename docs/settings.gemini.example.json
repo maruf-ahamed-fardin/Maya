@@ -1,0 +1,26 @@
+{
+  "provider": "gemini",
+  "model": "gemini-3.8-flash",
+  "look": "maya",
+  "wakeWord": true,
+  "wakeName": "Maya",
+  "voice": true,
+  "replies": "voice",
+  "tts": "gemini",
+  "geminiModel": "gemini-3.8-flash-lite-tts",
+  "geminiVoices": {
+    "maya": "Sulafat"
+  },
+  "sound": true,
+  "muteWhileTalking": true,
+  "volume": 100,
+  "allowActions": false,
+  "skipAllow": false,
+  "secondBrain": "~/Notes",
+  "keys": {
+    "talk": ["control", "option"],
+    "summon": "Control+Shift+KeyS",
+    "snap": "Control+Shift+KeyA",
+    "list": "Control+Shift+KeyL"
+  }
+}
