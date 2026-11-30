@@ -548,6 +548,14 @@ console.log('safety loophole tests: passed');
   assert.equal(checkRead('~/Roamies/Data/logs/2026-11-18.log', H).level, SAFE, 'reading its own logs is fine');
   assert.equal(checkWrite('~/Roamies/Database/x.md', H).level, SAFE, 'only the Data folder itself');
   assert.equal(checkWrite('~/Roamies/Agents/a/files/Data/x.md', H).level, SAFE, 'an agent folder named Data is theirs');
+  // Maya's own Data, Skills, secrets.json, and second-brain read-only _raw/ folder are protected too.
+  assert.equal(checkWrite('~/Maya/Data/settings.json', H).level, BLOCK);
+  assert.equal(checkWrite('C:\\Users\\ken\\Maya\\Data\\settings.json', WH).level, BLOCK);
+  assert.equal(checkWrite('~/Maya/Skills/test/SKILL.md', H).level, BLOCK);
+  assert.equal(checkRead('~/Maya/Data/secrets.json', H).level, BLOCK);
+  assert.equal(checkRead('C:\\Users\\ken\\Maya\\Data\\secrets.json', WH).level, BLOCK);
+  assert.equal(checkWrite('~/Notes/_raw/source.md', H, { readOnly: ['~/Notes/_raw'] }).level, BLOCK, '_raw is read-only');
+  assert.equal(checkWrite('~/Notes/_context/note.md', H, { readOnly: ['~/Notes/_raw'] }).level, SAFE, '_context is writable');
   console.log('safety (data folder) tests: passed');
 }
 
