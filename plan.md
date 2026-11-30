@@ -1,0 +1,52 @@
+# Maya — 20-Step Build Plan (Based on Ken Kai's Roamies & gg-framework)
+
+- **Branch:** `feat/maya-roamies`
+- **Upstream Base:** `https://github.com/KenKaiii/Roamies.git` (AGPL-3.0)
+- **Origin Repo:** `https://github.com/maruf-ahamed-fardin/Maya.git`
+- **Core Requirements:**
+  - App & Assistant Name: **Maya**
+  - Wake Word: Both standalone **`"Maya ..."`** (at sentence start) AND **`"Hey Maya ..."` / `"Hi Maya ..."`**
+  - Languages: **Bangla + English + Banglish** (fluent understanding & natural responses)
+  - Default AI Provider: **Google AI Studio (Free Gemini API Key)** — supporting Gemini Live (speech-to-speech) & Classic Mode (Gemini Flash + local Parakeet STT + Gemini TTS)
+
+---
+
+## Live Progress Tracker
+
+### Phase 1: Setup, Upstream Repo & Baseline (Steps 1–3)
+- [~] **Step 1:** Windows Dev Environment & Toolchain Verify (Node v24.11.1, Git Bash, VS 2022 BuildTools OK; Rust/Cargo + Tauri CLI needed)
+- [~] **Step 2:** Create `feat/maya-roamies` branch, connect `upstream` (`KenKaiii/Roamies`), and merge upstream base cleanly
+- [ ] **Step 3:** Baseline Build & Test Verification (`sidecar` npm ci/test + Rust `hands-win` & `voice-win` tests)
+
+### Phase 2: Legal Compliance & Core App Identity (`Maya`) (Steps 4–7)
+- [ ] **Step 4:** AGPL-3.0 Compliance & Attribution (`LICENSE`, `README.md`, `PRIVACY.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`)
+- [ ] **Step 5:** Tauri Shell, App Name & Binary Rebrand (`tauri.conf.json`, `Cargo.toml`, `build.sh`, `src-tauri/src/`, `maya-node`, `maya-voice`, `maya-hands`)
+- [ ] **Step 6:** Dedicated Data Directory & Storage Namespace (`%USERPROFILE%\Maya\Data`, `datadir.mjs`, `store.mjs`, `secrets.mjs`, `mcp.mjs`)
+- [ ] **Step 7:** Sidecar Internal Branding & OAuth Callback Pages (`rebrand.mjs`, `about.mjs`, `sidecar/package.json`, `MAYA_*` env vars, diagnostics logs)
+
+### Phase 3: Maya Visual Look, Persona & UI (Steps 8–10)
+- [ ] **Step 8:** Custom Maya App Icons, Tray Icon & Trademark Cleanup
+- [ ] **Step 9:** Maya Glowing Orb & Desktop Overlay Theme (`showcase/maya` / canvas theme & reticle)
+- [ ] **Step 10:** Maya Personality, Bangla/English/Banglish System Prompt, Greeting & UI Copy (`onboarding/`, `panel/`)
+
+### Phase 4: "Maya" Wake Word & Voice-First Engine (Steps 11–14)
+- [ ] **Step 11:** Sidecar Default Wake Name (`Maya`), Voice-First Defaults (`wakeWord: true`, `replies: 'voice'`) & Default Gemini Voice
+- [ ] **Step 12:** Windows/Linux Wake Engine Upgrade (`voice-win/src/wake.rs`) — standalone `"Maya ..."` + `"Hey Maya"` + phonetic variants + anti-false-trigger guards
+- [ ] **Step 13:** Live Mode Wake Integration & macOS `voice/main.swift` Wake Sync
+- [ ] **Step 14:** Local Parakeet STT Model Path (`%LOCALAPPDATA%\Maya\models`) & Hands-Free Mic Silence Tuning
+
+### Phase 5: Power Features, Second Brain & Safety (Steps 15–17)
+- [ ] **Step 15:** Second Brain / Personal Notes Folder Integration (`AGENTS.md`, `_context/`, read-only `_raw/`, `.agents/skills/`)
+- [ ] **Step 16:** Security & Safety Guardrails Audit (`safety.mjs` protecting `Maya/Data`, `Maya/Skills`, secrets, `HANDS_OFF` apps)
+- [ ] **Step 17:** Free Google AI Studio Starter Configs (`settings.live.example.json`, `settings.classic.example.json`) & Windows Shortcuts
+
+### Phase 6: Testing, Windows Build & Release (Steps 18–20)
+- [ ] **Step 18:** Full Automated Test Suite (`npm test`, `cargo test`, dedicated `"Maya"` / `"Hey Maya"` / false-positive wake tests)
+- [ ] **Step 19:** Full Windows Release Build (`maya-voice.exe`, `maya-hands.exe`, bundled sidecar, Tauri `.exe`) & Desktop Smoke Test
+- [ ] **Step 20:** Installer Scripts (`get.ps1`, `get.sh`), GitHub Actions CI/Release Workflows & Upstream Sync Guide
+
+---
+
+## Commit Log & Notes
+- Initial branch `feat/maya-roamies` created from `main` (`5a411c2`).
+- Every completed step updates this file and creates an atomic git commit.
