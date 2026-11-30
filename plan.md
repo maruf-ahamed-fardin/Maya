@@ -19,8 +19,8 @@
 - [x] **Step 3:** Baseline Build & Test Verification (`sidecar` `npm ci` + all 70+ tests passing; fixed `skipallow.test.mjs` for native Windows PowerShell)
 
 ### Phase 2: Legal Compliance & Core App Identity (`Maya`) (Steps 4–7)
-- [~] **Step 4:** AGPL-3.0 Compliance & Attribution (`LICENSE`, `README.md`, `PRIVACY.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`)
-- [ ] **Step 5:** Tauri Shell, App Name & Binary Rebrand (`tauri.conf.json`, `Cargo.toml`, `build.sh`, `src-tauri/src/`, `maya-node`, `maya-voice`, `maya-hands`)
+- [x] **Step 4:** AGPL-3.0 Compliance & Attribution (`LICENSE`, `README.md`, `PRIVACY.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`)
+- [~] **Step 5:** Tauri Shell, App Name & Binary Rebrand (`tauri.conf.json`, `Cargo.toml`, `build.sh`, `src-tauri/src/`, `maya-node`, `maya-voice`, `maya-hands`)
 - [ ] **Step 6:** Dedicated Data Directory & Storage Namespace (`%USERPROFILE%\Maya\Data`, `datadir.mjs`, `store.mjs`, `secrets.mjs`, `mcp.mjs`)
 - [ ] **Step 7:** Sidecar Internal Branding & OAuth Callback Pages (`rebrand.mjs`, `about.mjs`, `sidecar/package.json`, `MAYA_*` env vars, diagnostics logs)
 

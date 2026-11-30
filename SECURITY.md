@@ -1,34 +1,26 @@
-# Security policy
+# Security Policy
 
-Roamies reads your AI provider API keys and OAuth tokens from your machine (`~/.gg/auth.json`) and runs a
-local agent that can take screenshots, read windows and read files, and, if you turn
-them on, click and type in other apps, write files and run commands. Security reports are taken seriously.
+Maya reads your AI provider API keys and OAuth tokens from your machine (`~/.gg/auth.json` and the OS secret store) and runs a local agent that can take screenshots, read windows, and — only when explicitly enabled — click and type in apps, write files, and run commands.
 
-## Supported versions
+## Reporting a Vulnerability
 
-Only the latest release gets security fixes: [latest GitHub release](https://github.com/KenKaiii/Roamies/releases/latest).
-
-## Reporting a vulnerability
-
-Please **do not open a public issue**. Report privately through [GitHub security advisories](https://github.com/KenKaiii/Roamies/security/advisories/new).
+Please **do not open a public issue** for security vulnerabilities. Report privately through [GitHub Security Advisories](https://github.com/maruf-ahamed-fardin/Maya/security/advisories/new).
 
 Include:
 
-- what an attacker can do, and what they need first (e.g. "a malicious web page", "a file the user opens", "local access")
-- steps to reproduce, or a proof of concept
-- affected version and OS
+- what an attacker can do and what preconditions are needed
+- steps to reproduce or a proof of concept
+- affected version and operating system
 
-You'll get an acknowledgement within 7 days. Once a fix ships, the advisory will be published with credit to you unless you'd rather stay anonymous.
+## In Scope
 
-## In scope
+- the agent sidecar and its tools (`safety.mjs`, file access, shell commands, screenshots, app control)
+- the safety switches (`allowActions`, `skipAllow`, `_raw/` read-only enforcement, `HANDS_OFF` blocked apps)
+- the Tauri shell and its IPC commands
+- the Windows/Linux/macOS native helpers (`maya-voice`, `maya-hands`)
+- memory, settings and session files in `~/Maya/Data/`
 
-- the agent sidecar and its tools: file access, commands, screenshots, app control
-- the safety switches for writing files and running commands
-- the Tauri shell and its commands
-- the macOS helpers (voice and hands)
-- memory, settings and session files in `~/Roamies/Data/`
+## Out of Scope
 
-## Out of scope
-
-- an AI model choosing to do something you asked for or that your settings allow
-- attacks that need an already-compromised user account or machine
+- an AI model performing an action you explicitly asked for or allowed in settings
+- attacks requiring an already-compromised user account or machine
