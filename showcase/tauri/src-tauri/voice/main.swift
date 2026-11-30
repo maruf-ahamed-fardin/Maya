@@ -473,39 +473,42 @@ final class AutoGain {
     }
 }
 
-// The wake phrase, "Hey Roamies": a greeting, then the name, at the start of something said (the text's start or
-// after a sentence end). Near-misses the recogniser really writes count too ("Romies", "Roamie's", "Roomies").
-// The name can be the user's own ("Hey Jarvis"); the greeting stays, so the name alone in a sentence never wakes it.
+// The wake phrase for Maya: supports BOTH standalone "Maya ..." at the start of an utterance AND
+// greeting + name ("Hey Maya ...", "Hi Maya ...", "Okay Maya ..."). Kept in step with voice-win/src/wake.rs.
 enum WakeWord {
-    static let greetings: Set<String> = ["hey", "hi", "hay", "heya", "hiya"]
-    static let defaultNames = ["roamies", "roamie"]
+    static let greetings: Set<String> = ["hey", "hi", "hay", "heya", "hiya", "ok", "okay"]
+    static let fillers: Set<String> = ["um", "uh", "ah", "er", "accha", "achha"]
+    static let defaultCanonical = "maya"
+    static let defaultNames = ["maya", "mayas", "maiya", "mya", "maja"]
+    static let narrativeNext: Set<String> = ["is", "was", "were", "has", "had", "said", "told", "went", "lives"]
     // Set and read on the main thread.
     private(set) static var names = defaultNames
-    /// The chosen name as a word for the recogniser's hints ("Jarvis"); nil for Roamies.
+    /// The chosen custom name as a word for the recogniser's hints ("Nova"); nil for Maya.
     private(set) static var custom: String?
-    static var hints: [String] { ["Roamies", "Roamie", "JARVIS"] + (custom.map { [$0] } ?? []) }
+    static var hints: [String] { ["Maya", "Maiya", "Mya"] + (custom.map { [$0] } ?? []) }
 
-    /// Sets the name after the greeting; nil, "" or Roamies goes back to Roamies. Letters only, 4 to 20 of them;
+    /// Sets the wake name; nil, "" or "Maya" goes back to Maya. Letters only, 4 to 20 of them;
     /// anything else is refused (returns false) and the name stays as it was.
     @discardableResult static func setName(_ raw: String?) -> Bool {
         let w = (raw ?? "").lowercased().filter { $0.isLetter }
-        if w.isEmpty || defaultNames.contains(w) { names = defaultNames; custom = nil; return true }
+        if w.isEmpty || w == defaultCanonical { names = defaultNames; custom = nil; return true }
         guard w.count >= 4, w.count <= 20 else { return false }
         names = [w]
         custom = w.prefix(1).uppercased() + w.dropFirst()
         return true
     }
 
-    /// Whether a heard word (within the allowed edits) is shaped like the name. Roamies keeps its own tuned rule.
+    /// Whether a heard word (within the allowed edits) is shaped like the name.
     static func plausible(_ heard: String) -> Bool {
-        guard custom != nil, let n = names.first else { return heard.hasPrefix("r") && heard.contains("m") && heard.count >= 5 }
+        guard custom != nil, let n = names.first else {
+            return defaultNames.contains(heard) || (heard.hasPrefix("m") && heard.hasSuffix("a") && (3...5).contains(heard.count))
+        }
         return heard.first == n.first && heard.count >= n.count - 1
     }
 
-    /// Edits allowed for the next word, and one fewer for two words joined ("Roam ies"). A short name of the user's own
-    /// must be heard exactly ("Nova" mustn't take "Nora"); 6 or 7 letters allow one edit, longer ones two.
+    /// Edits allowed for the matched name. Default Maya uses exact variants in defaultNames (0 edits).
     static var allowedEdits: Int {
-        guard custom != nil else { return 2 }
+        guard custom != nil else { return 0 }
         let n = names.first?.count ?? 0
         return n >= 8 ? 2 : n >= 6 ? 1 : 0
     }
@@ -513,8 +516,8 @@ enum WakeWord {
     /// What was said after the phrase ("" if nothing yet), or nil when the phrase isn't there.
     static func match(_ text: String) -> String? { scan(text).rest }
 
-    /// What follows the first n words of the text: the wake phrase as first heard, once a later reading of it no
-    /// longer matches ("Hey Romies" revised to "Hey Romy is"), so it still isn't sent as part of the request.
+    /// What follows the first n words of the text: the wake phrase as first heard, once a later reading no
+    /// longer matches, so it still isn't sent as part of the request.
     static func dropping(_ n: Int, from text: String) -> String {
         let words = tokens(text)
         guard n > 0 else { return text }
@@ -522,20 +525,19 @@ enum WakeWord {
         return String(text[words[n].range.lowerBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The match, plus the closest name's edit distance after a greeting (nil if no greeting), and when there's no match
-    /// but it looks like a try, why it missed (for the log: never the words themselves).
+    /// Scans for either greeting + name ("Hey Maya ...") or standalone name at sentence start ("Maya ...").
     static func scan(_ text: String) -> (rest: String?, distance: Int?, miss: String?) {
         let words = tokens(text)
         var closest: Int?, late = false
         for (i, w) in words.enumerated() where greetings.contains(w.word) && i + 1 < words.count {
             let before = text[(i == 0 ? text.startIndex : words[i - 1].range.upperBound) ..< w.range.lowerBound]
-            // Up to two stray words may come first ("um", "okay", a cough heard as "the"); live text rarely has a full stop.
             let atStart = i <= 2 || before.contains(where: { ".?!".contains($0) })
-            // Only spaces or a comma between greeting and name ("Hey, Roamies").
             guard text[w.range.upperBound ..< words[i + 1].range.lowerBound].allSatisfy({ $0 == " " || $0 == "," }) else { continue }
             var candidates = [(words[i + 1].word, words[i + 1].range.upperBound, allowedEdits)]
-            // Split in two ("Roam ies"): joined, it must be a closer match.
-            if i + 2 < words.count { candidates.append((words[i + 1].word + words[i + 2].word, words[i + 2].range.upperBound, allowedEdits - 1)) }
+            if i + 2 < words.count {
+                let splitAllowed = custom == nil ? 0 : allowedEdits - 1
+                candidates.append((words[i + 1].word + words[i + 2].word, words[i + 2].range.upperBound, splitAllowed))
+            }
             for (name, end, allowed) in candidates {
                 let d = distance(name)
                 closest = min(closest ?? d, d)
@@ -546,10 +548,34 @@ enum WakeWord {
                 }
             }
         }
+        // Pass 2: standalone wake name at utterance/sentence start ("Maya open Chrome", "Maya, ki khobor?").
+        for (i, w) in words.enumerated() {
+            let before = text[(i == 0 ? text.startIndex : words[i - 1].range.upperBound) ..< w.range.lowerBound]
+            let afterFiller = i == 1 && fillers.contains(words[0].word)
+            let atSentenceStart = i == 0 || afterFiller || before.contains(where: { ".?!".contains($0) })
+            guard atSentenceStart else { continue }
+            if i > 0 && greetings.contains(words[i - 1].word) && before.contains(".") { continue }
+            var candidates = [(w.word, w.range.upperBound, i + 1, allowedEdits)]
+            if i + 1 < words.count && text[w.range.upperBound ..< words[i + 1].range.lowerBound].allSatisfy({ $0 == " " }) {
+                let splitAllowed = custom == nil ? 0 : allowedEdits - 1
+                candidates.append((w.word + words[i + 1].word, words[i + 1].range.upperBound, i + 2, splitAllowed))
+            }
+            for (name, end, nextIdx, allowed) in candidates {
+                let d = distance(name)
+                closest = min(closest ?? d, d)
+                if d <= allowed && plausible(name) {
+                    if nextIdx < words.count {
+                        let gap = text[end ..< words[nextIdx].range.lowerBound]
+                        let hasPause = gap.contains(where: { ",!:;.".contains($0) })
+                        if !hasPause && narrativeNext.contains(words[nextIdx].word) { continue }
+                    }
+                    let rest = text[end...].drop(while: { !$0.isLetter && !$0.isNumber })
+                    return (String(rest).trimmingCharacters(in: .whitespacesAndNewlines), d, nil)
+                }
+            }
+        }
         if late { return (nil, closest, "the phrase came after other words") }
-        if let c = closest, c <= 4 { return (nil, closest, "a greeting, then a name \(c) letters off") }
-        let initial = names.first?.first ?? "r"
-        if words.contains(where: { $0.word.first == initial && distance($0.word) <= 2 }) { return (nil, closest, "the name without a greeting") }
+        if let c = closest, c <= 4 { return (nil, closest, "a name \(c) letters off") }
         return (nil, closest, nil)
     }
 
