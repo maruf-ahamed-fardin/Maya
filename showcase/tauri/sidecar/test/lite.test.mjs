@@ -28,7 +28,7 @@ assert.match(text, /"- " lines: they show on a card/);
 assert.match(voice, /talk out loud.*no markdown/s); assert.doesNotMatch(voice, /\*\*bold\*\*/);
 // The look's own way of talking, else the default.
 assert.match(liteSystem({ ...o, style: 'deadpan and clinical.' }), /Personality: deadpan and clinical\. In your own way/);
-assert.match(text, /Personality: warm, funny, a little cheeky\./);
+assert.match(text, /Personality: warm, sharp, and helpful\./);
 
 // Local models: Lite needs half the memory; small models are told about Lite mode.
 assert.equal(LITE_MIN_CONTEXT * 2, MIN_CONTEXT);
