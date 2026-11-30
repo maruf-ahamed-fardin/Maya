@@ -32,9 +32,10 @@ func fail(_ msg: String) -> Never { out(["ok": false, "error": msg]) }
 
 let me = ProcessInfo.processInfo.processIdentifier
 let myParent = getppid()
-// Never point at Roamies itself (its overlay windows cover every screen).
+// Never point at Maya itself (its overlay windows cover every screen).
 func isRoamies(_ pid: pid_t) -> Bool {
-    pid == me || pid == myParent || NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.kenkai.roamies"
+    let bid = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+    return pid == me || pid == myParent || bid == "com.fardin.maya" || bid == "com.kenkai.roamies"
 }
 
 // ---------- windows ----------
