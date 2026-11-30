@@ -10,15 +10,16 @@ import path from 'node:path';
 const SKIP = (name) => name === '.DS_Store' || name.endsWith('.tmp') || name === 'MOVED.txt';
 const TMP = /^\.Data-(\d+)\.tmp$/;
 
-export const baseDir = (env = process.env) => env.ROAMIES_DATA_DIR || os.homedir();
-export const roamiesDir = (env = process.env) => path.join(baseDir(env), 'Roamies');
+export const baseDir = (env = process.env) => env.MAYA_DATA_DIR || env.ROAMIES_DATA_DIR || os.homedir();
+export const mayaDir = (env = process.env) => path.join(baseDir(env), 'Maya');
+export const roamiesDir = mayaDir;
 
-// The old layout: ~/.gg/sidekick and ~/.gg/sidekick.json, or <ROAMIES_DATA_DIR>/sidekick(.json) in tests.
-export const oldBase = (env = process.env) => env.ROAMIES_DATA_DIR || path.join(os.homedir(), '.gg');
+// The old layout: ~/.gg/sidekick and ~/.gg/sidekick.json, or <MAYA_DATA_DIR>/sidekick(.json) in tests.
+export const oldBase = (env = process.env) => env.MAYA_DATA_DIR || env.ROAMIES_DATA_DIR || path.join(os.homedir(), '.gg');
 
-/** Every path, new and old: `base` holds Roamies/, `old` holds the old sidekick/ and sidekick.json. */
+/** Every path, new and old: `base` holds Maya/, `old` holds the old sidekick/ and sidekick.json. */
 export function layout(base, old) {
-  const root = path.join(base, 'Roamies');
+  const root = path.join(base, 'Maya');
   return { root, dir: path.join(root, 'Data'), config: path.join(root, 'Data', 'settings.json'), oldDir: path.join(old, 'sidekick'), oldConfig: path.join(old, 'sidekick.json') };
 }
 
@@ -103,7 +104,7 @@ export function migrateData({ base = baseDir(), old = oldBase(), agent = false, 
   }
   if (isDir(L.oldDir)) {
     try {
-      writeFileSync(path.join(L.oldDir, 'MOVED.txt'), `Roamies now keeps its data in ${L.dir}\n(settings are ${L.config}).\n\nThis folder and ${L.oldConfig} are the copy from before the move,\nkept in case you go back to an older version. You can delete them.\n`);
+      writeFileSync(path.join(L.oldDir, 'MOVED.txt'), `Maya now keeps its data in ${L.dir}\n(settings are ${L.config}).\n\nThis folder and ${L.oldConfig} are the copy from before the move,\nkept in case you go back to an older version. You can delete them.\n`);
     } catch (e) { log(`couldn't write MOVED.txt: ${e.message}`); }
   }
   log(`moved data to ${L.dir}`);
@@ -111,14 +112,15 @@ export function migrateData({ base = baseDir(), old = oldBase(), agent = false, 
 }
 
 const cache = new Map();
-/** Paths for the current home (or ROAMIES_DATA_DIR), migrating on first use; resolved once per folder. */
+/** Paths for the current home (or MAYA_DATA_DIR), migrating on first use; resolved once per folder. */
 export function dataPaths(env = process.env) {
   const base = baseDir(env);
-  if (!cache.has(base)) cache.set(base, migrateData({ base, old: oldBase(env), agent: !!env.ROAMIES_AGENT }));
+  if (!cache.has(base)) cache.set(base, migrateData({ base, old: oldBase(env), agent: !!(env.MAYA_AGENT || env.ROAMIES_AGENT) }));
   return cache.get(base);
 }
 
 const here = dataPaths();
+export const MAYA_DIR = here.root;
 export const ROAMIES_DIR = here.root;
 export const DATA_DIR = here.dir;
 export const CONFIG_PATH = here.config;

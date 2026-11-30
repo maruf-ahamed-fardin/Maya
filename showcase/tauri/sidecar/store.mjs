@@ -7,8 +7,9 @@ import { existsSync, readFileSync, renameSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-// Everything lives in one visible Roamies folder in their home: agents' work, skills, and app data in DIR (Roamies/Data).
-export const roamiesRoot = () => roamiesDir();
+// Everything lives in one visible Maya folder in their home: agents' work, skills, and app data in DIR (Maya/Data).
+export const mayaRoot = () => roamiesDir();
+export const roamiesRoot = mayaRoot;
 export const DIR = dataPaths().dir;
 const SESSIONS = path.join(DIR, 'sessions');
 const MEMORY = path.join(DIR, 'memory.json');
