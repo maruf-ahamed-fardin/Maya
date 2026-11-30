@@ -11,7 +11,8 @@ import { z } from 'zod';
 import { BLOCK, MCP_NAME, checkMcpServer } from './safety.mjs';
 import { DIR, readJson, writeJson } from './store.mjs';
 
-export const SECRET_MARK = '@roamies-secret'; // an env or header value kept in the secret store
+export const SECRET_MARK = '@maya-secret'; // an env or header value kept in the secret store
+export const isSecretMark = (v) => v === SECRET_MARK || v === '@roamies-secret';
 const PREFIX = (server) => `mcp__${server}__`;
 
 /** Where other apps keep their MCP lists: GG Coder's, and Claude Desktop's. */
@@ -49,7 +50,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     const cfg = toConfig(name, entry), missing = [];
     for (const field of ['env', 'headers']) {
       for (const [k, v] of Object.entries(cfg[field] ?? {})) {
-        if (v !== SECRET_MARK) continue;
+        if (!isSecretMark(v)) continue;
         const s = await secrets.get(secretName(name, `${field}:${k}`)).catch(() => null);
         if (s) cfg[field][k] = s; else missing.push(k);
       }
