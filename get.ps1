@@ -1,4 +1,4 @@
-﻿# Maya Windows Installer
+# Maya Windows Installer
 # Usage: irm https://raw.githubusercontent.com/maruf-ahamed-fardin/Maya/main/get.ps1 | iex
 $ErrorActionPreference = 'Stop'
 
