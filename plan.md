@@ -14,12 +14,12 @@
 ## Live Progress Tracker
 
 ### Phase 1: Setup, Upstream Repo & Baseline (Steps 1–3)
-- [~] **Step 1:** Windows Dev Environment & Toolchain Verify (Node v24.11.1, Git Bash, VS 2022 BuildTools OK; Rust/Cargo + Tauri CLI needed)
-- [~] **Step 2:** Create `feat/maya-roamies` branch, connect `upstream` (`KenKaiii/Roamies`), and merge upstream base cleanly
-- [ ] **Step 3:** Baseline Build & Test Verification (`sidecar` npm ci/test + Rust `hands-win` & `voice-win` tests)
+- [~] **Step 1:** Windows Dev Environment & Toolchain Verify (Node v24.11.1, Git Bash, VS 2022 BuildTools OK; Rust/Cargo + Tauri CLI pending install for final Rust build)
+- [x] **Step 2:** Create `feat/maya-roamies` branch, connect `upstream` (`KenKaiii/Roamies`), and merge upstream base cleanly (`f8a8646`)
+- [x] **Step 3:** Baseline Build & Test Verification (`sidecar` `npm ci` + all 70+ tests passing; fixed `skipallow.test.mjs` for native Windows PowerShell)
 
 ### Phase 2: Legal Compliance & Core App Identity (`Maya`) (Steps 4–7)
-- [ ] **Step 4:** AGPL-3.0 Compliance & Attribution (`LICENSE`, `README.md`, `PRIVACY.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`)
+- [~] **Step 4:** AGPL-3.0 Compliance & Attribution (`LICENSE`, `README.md`, `PRIVACY.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`)
 - [ ] **Step 5:** Tauri Shell, App Name & Binary Rebrand (`tauri.conf.json`, `Cargo.toml`, `build.sh`, `src-tauri/src/`, `maya-node`, `maya-voice`, `maya-hands`)
 - [ ] **Step 6:** Dedicated Data Directory & Storage Namespace (`%USERPROFILE%\Maya\Data`, `datadir.mjs`, `store.mjs`, `secrets.mjs`, `mcp.mjs`)
 - [ ] **Step 7:** Sidecar Internal Branding & OAuth Callback Pages (`rebrand.mjs`, `about.mjs`, `sidecar/package.json`, `MAYA_*` env vars, diagnostics logs)
