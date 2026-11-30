@@ -85,6 +85,21 @@
         const a = t * 3.2 - i * 0.07;
         put(cx + Math.cos(a) * (rad + 2), cy + Math.sin(a) * (rad + 2) * 0.96, i < 3 ? L : i < 6 ? L - 1 : 2);
       }
+      // Maya's signature tilted orbital halo (matches the Maya icon).
+      if (st.orbital) {
+        const tilt = -0.42, ct = Math.cos(tilt), stt = Math.sin(tilt);
+        const rx = rad * (1.36 + wavy * 0.1), ry = rad * 0.42;
+        const rot = t * (mode === 'think' ? 2.6 : 0.95);
+        for (let i = 0; i < 42; i++) {
+          const a = (i / 42) * TAU + rot;
+          const ox = Math.cos(a) * rx, oy = Math.sin(a) * ry;
+          const front = Math.sin(a) >= 0;
+          if (!front && Math.hypot(ox, oy) < rad * 0.88) continue;
+          const px = cx + ox * ct - oy * stt + shake;
+          const py = cy + ox * stt + oy * ct;
+          put(px, py, front ? (i % 7 === 0 ? L : L - 1) : 2);
+        }
+      }
     },
 
     // Cursor form: a HUD reticle round the body point (cx, cy), its lit heart in the middle and a tick at the
@@ -151,5 +166,13 @@
       const fill = Math.round((x1 - x0 - 2) * clamp(a / dur, 0, 1));
       for (let x = 0; x <= x1 - x0 - 2; x++) put(x0 + 1 + x, y1 + 2, x <= fill ? 2 : 1);
     },
+  };
+
+  // Maya's default look: the luminous neural globe + signature tilted orbital halo.
+  R.maya = {
+    level: (st) => R.jarvis.level(st),
+    body: (k, cx, cy, rad, st) => R.jarvis.body(k, cx, cy, rad, { ...st, orbital: true }),
+    cursor: (k, cx, cy, hx, hy, st) => R.jarvis.cursor(k, cx, cy, hx, hy, st),
+    readout: (k, gx, gy, icon, a, dur, big) => R.jarvis.readout(k, gx, gy, icon, a, dur, big),
   };
 })();
