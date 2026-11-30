@@ -68,6 +68,7 @@ import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, t
 import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
+import { resolveBrain, secondBrainBlock } from './secondbrain.mjs';
 import { z } from 'zod';
 
 console.log = console.info = (...a) => console.error(...a);
@@ -123,7 +124,8 @@ const DEFAULT_KEYS = process.platform === 'win32'
   ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL' };
 const DEFAULTS = {
-  provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,
+  provider: 'gemini', model: 'gemini-3.8-flash', sound: true, allowActions: false, skipAllow: false, voice: true,
+  secondBrain: null, // personal notes folder (secondbrain.mjs): '~/Notes' or { root, raw, context, research, projects, agents }
   heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)
   hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)
   subagents: false, // the master switch for subagents: specialists the chat hands background work to (subagents.mjs)
@@ -208,6 +210,9 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
     delete config[one];
   }
 }
+const brain = () => resolveBrain(config.secondBrain, HOME);
+const brainDir = () => brain()?.root ?? '';
+const rawDirs = () => { const b = brain(); return b?.raw ? [b.raw] : []; };
 // Hybrid models (route.mjs): while a heavy job runs on its own model, config.provider and config.model hold that model
 // and `defaultPick` holds the user's default. Only the default is ever saved.
 let routed = null, defaultPick = null;
@@ -654,6 +659,8 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn 
   onInkGone: (why) => { inkGone = true; logLine('ink_gone', { why }); },
   askShell: (msg) => shellCall(msg),
   workdir: WORKDIR,
+  fileDir: () => brainDir(),
+  readOnly: () => rawDirs(),
   pointScale: () => pointScale(config.model ?? ''),
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
   skills: { changed: () => panel(), used: (s) => { skillsUsed.add(s.slug); } },
@@ -818,7 +825,7 @@ const VOICE_STYLE = `You talk out loud: what you write is spoken in your voice a
 Your voice carries feeling: start a sentence with a voice cue in square brackets when the moment calls for it; it's performed, never shown or read out. Moods: ${VOICE_CUES.emotions.filter((e) => !EMOTES.includes(e)).join(', ')}, softened or strengthened with slightly, very or extremely ("[slightly sad]"), or paired ("[warm and curious]"). How it's said, right before the words: ${VOICE_CUES.tones.join(', ')} ("It's [emphasis] today."). Sounds, followed by the sound in words: ${VOICE_CUES.sounds.join(', ')} ("[chuckling] Heh, fair enough."). Pauses and background: ${VOICE_CUES.effects.join(', ')}. Or a few plain words when no cue fits ("[quietly, a little embarrassed]"). Match what's really happening: laugh at something funny, go gentle with bad news, whisper a secret, light up at good news. Most replies want a voice cue somewhere, often on the first sentence, but at most one mood and one sound per sentence, never one just to fill, and shouting, sobbing and background effects only when they truly fit.
 Before anything slow (the web, reading a page or file, looking at the screen, acting in an app, running a command), say one short beat of 2 to 6 words that shows you heard them ("On it, checking Paris."), then call the tool in the same reply. No beat when you answer straight away, and never describe your steps; in longer work, one short line per new stage.
 `;
-const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.maya} on ${userName}'s screen: a desktop companion in Maya ${VERSION} (based on Roamies by Ken Kai, for Windows, Mac and Linux). Your look (the Appearance page) is your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. If they switch, you're the new one; never call yourself Sidekick.
+const stablePrompt = () => `${secondBrainBlock(brain()) ? `${secondBrainBlock(brain())}\n\n` : ''}You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.maya} on ${userName}'s screen: a desktop companion in Maya ${VERSION} (based on Roamies by Ken Kai, for Windows, Mac and Linux). Your look (the Appearance page) is your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. If they switch, you're the new one; never call yourself Sidekick.
 Languages: you understand and reply fluently in Bangla (বাংলা), Banglish (Bengali in Latin script), and English. Match the language and style ${userName} uses — if they speak or write Banglish, respond naturally in Banglish; if Bangla, reply in natural Bangla; if English, reply in English.
 Questions about Maya itself (where things are, settings, updates, something not working, who made it): call about_roamies and answer from what it says. Don't invent features or settings it doesn't list.
 ${replyStyle()}Your body does the acting: to act out a feeling, start your reply with one body tag, which is never shown: ${EMOTES.map((e) => `[${e}]`).join(' ')} (only these five). hype for a win, upset when they're dodging work, remind for something they said they'd do, motivate to get them started, wave for hello or goodbye. Most replies need no body tag.
