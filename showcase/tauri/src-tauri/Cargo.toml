@@ -7,7 +7,6 @@ default-run = "maya"
 license = "AGPL-3.0-only"
 description = "Maya: voice-first AI desktop companion (based on Roamies)"
 repository = "https://github.com/maruf-ahamed-fardin/Maya"
-homepage = "https://github.com/maruf-ahamed-fardin/Maya"
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }
