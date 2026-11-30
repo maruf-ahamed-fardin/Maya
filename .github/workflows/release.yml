@@ -260,10 +260,10 @@ jobs:
             fi
           elif [ "$RUNNER_OS" = Linux ]; then
             sigs=($B/appimage/*.AppImage.sig)
-            [ ${#sigs[@]} -gt 0 ] && files+=("${sigs[@]}")
+            if [ ${#sigs[@]} -gt 0 ]; then files+=("${sigs[@]}"); fi
           else
             sigs=($B/nsis/*-setup.exe.sig)
-            [ ${#sigs[@]} -gt 0 ] && files+=("${sigs[@]}")
+            if [ ${#sigs[@]} -gt 0 ]; then files+=("${sigs[@]}"); fi
           fi
           gh release upload "$TAG" "${files[@]}" --clobber
 

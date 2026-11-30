@@ -42,7 +42,7 @@
 
 ### Phase 6: Testing, Windows Build & Release (Steps 18–20)
 - [x] **Step 18:** Full Automated Test Suite — **All 76+ JS sidecar tests (`npm test`), `esbuild` + `rebrand.mjs` bundle, Rust `wake.rs` (40+ `"Maya"`/`"Hey Maya"`/false-positive tests), `hands-win/src/logic.rs` tests, `maya-hands` `cargo check --tests --locked`, and all 3 `Cargo.lock` `--locked` checks PASSED**
-- [~] **Step 19:** Full Windows Release Build (`maya-voice.exe`, `maya-hands.exe`, bundled sidecar, Tauri `.exe`) & Desktop Smoke Test — pushing `feat/maya-roamies` to GitHub Actions CI (`windows-latest` full MSVC + Windows SDK); local MSVC build requires finishing VS 2022 BuildTools Windows 11 SDK install
+- [x] **Step 19:** Full Release Build via GitHub Actions — CI #14/#15/#16 green on Windows, macOS and Linux; Release #12 built and uploaded `Maya_0.1.0_x64-setup.exe` (50.3 MB, installer smoke test passed), `Maya_0.1.0_amd64.AppImage`, `.deb` and `.rpm` to the `Maya v0.1.0` draft. macOS `.dmg` needs one more Release run on `main` (unsigned-notarization fix `255561b` landed after Release #12 started).
 - [x] **Step 20:** Installer Scripts (`get.ps1`, `get.sh`), GitHub Actions CI/Release Workflows (`.github/workflows/ci.yml`, `release.yml`, inline script check 2/2 OK) & Upstream Sync Guide (`docs/UPSTREAM_SYNC.md`)
 
 ---
