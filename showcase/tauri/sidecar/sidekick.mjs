@@ -95,10 +95,10 @@ const ob = (msg) => send({ type: 'onboard', msg });
 const say = (text, mood) => (onboarding ? ob({ kind: 'say', text, mood }) : ui({ kind: 'say', text, mood }));
 const sayOut = say;
 
-const VERSION = process.env.ROAMIES_VERSION || '0.0.0';
-const UPDATE_REPO = 'KenKaiii/Roamies';
+const VERSION = process.env.MAYA_VERSION || process.env.ROAMIES_VERSION || '0.1.0';
+const UPDATE_REPO = 'maruf-ahamed-fardin/Maya';
 const HOME = os.homedir();
-// The chat works from ~/Roamies: commands run there and files given without a full path land there (Data/ and
+// The chat works from ~/Maya: commands run there and files given without a full path land there (Data/ and
 // Skills/ inside it stay write-protected by safety.mjs). Made up front so Claude Code always has a folder to start in.
 const WORKDIR = ROAMIES_DIR;
 try { mkdirSync(WORKDIR, { recursive: true }); } catch (e) { console.error(`[workdir] couldn't make ${WORKDIR}: ${e.message}`); }
@@ -247,7 +247,7 @@ async function voiceKey(id) {
   const shared = id === 'gemini' ? await brainGeminiKey() : null;
   return shared ? [shared, 'shared'] : [null, false];
 }
-const secrets = createSecrets({ hands: process.env.ROAMIES_HANDS || '', dataDir: DATA_DIR });
+const secrets = createSecrets({ hands: process.env.MAYA_HANDS || process.env.ROAMIES_HANDS || '', dataDir: DATA_DIR });
 let voiceProblemAt = 0;
 // Beats made on this computer (a Gemini voice's, or a Fish voice the app doesn't ship) are kept, so each voice
 // and model's are only made once.
@@ -376,8 +376,9 @@ const macVersion = (() => { if (!MAC) return ''; try { return execFileSync('sw_v
 const distro = (() => { if (!LINUX) return ''; try { return (/^PRETTY_NAME="?([^"\n]*)"?$/m.exec(readFileSync('/etc/os-release', 'utf8'))?.[1] ?? '').slice(0, 60); } catch { return ''; } })();
 const PLATFORM = platformLine(process.platform, { macVersion, arch: os.arch(), release: os.release(), session: SESSION, desktop: process.env.XDG_CURRENT_DESKTOP ?? '', distro });
 // Reading and working other apps, Ask About an Area, and circling while talking (see platform.mjs).
-const HANDS_OK = hasHands(process.platform, process.env.ROAMIES_HANDS);
-const SNAP_OK = canSnap(process.platform, process.env.ROAMIES_HANDS);
+const HANDS_ENV = process.env.MAYA_HANDS || process.env.ROAMIES_HANDS;
+const HANDS_OK = hasHands(process.platform, HANDS_ENV);
+const SNAP_OK = canSnap(process.platform, HANDS_ENV);
 const CIRCLE_OK = canCircle(process.platform);
 // A shortcut as people on this computer say it: "Control+Option+S" on a Mac, "Ctrl+Alt+S" on Windows.
 const keyWords = (accel) => accel.replace(/Key|Digit/g, '').split('+')
@@ -388,7 +389,7 @@ const TRAY = MAC ? 'menu bar' : 'system tray';
 const PANEL = LINUX ? 'the panel (Open Panel… in my tray icon\'s menu, or open Roamies again from your apps)' : MAC ? `the panel (click my ${TRAY} icon)` : 'the panel (click my icon by the clock, behind the ^ arrow if it isn\'t showing, or open Roamies again from the Start menu)';
 // What the shortcuts are on Wayland: whatever keys they bound to these commands in their desktop's settings.
 // ROAMIES_LAUNCH: how this copy is started (the app says: plain roamies for a package, the AppImage's path for one).
-const LAUNCH = process.env.ROAMIES_LAUNCH || 'roamies';
+const LAUNCH = process.env.MAYA_LAUNCH || process.env.ROAMIES_LAUNCH || 'maya';
 const BIND = Object.fromEntries(['summon', 'talk', 'ask', 'list', 'panel'].map((k) => [k, `${LAUNCH} --${k}`]));
 
 const auth = openAuth();
@@ -3191,9 +3192,10 @@ if (MAC) send({ type: 'notch_screen' });
 logLine('start', { version: VERSION, platform: process.platform, ...(LINUX ? { session: SESSION } : {}), model: config.model });
 // Windows 11: the tray icon is shown next to the clock once (wintray.mjs); after that, hiding it again is up to them.
 // Explorer adds its entry a moment after the icon appears, so it's looked for a few times.
-if (process.platform === 'win32' && process.env.ROAMIES_EXE && !config.trayShown) {
+const EXE_PATH = process.env.MAYA_EXE || process.env.ROAMIES_EXE;
+if (process.platform === 'win32' && EXE_PATH && !config.trayShown) {
   let tries = 0;
-  const tryShow = () => showTrayIcon({ exe: process.env.ROAMIES_EXE, exec: runInput }).then((r) => {
+  const tryShow = () => showTrayIcon({ exe: EXE_PATH, exec: runInput }).then((r) => {
     tries++;
     if (r === 'missing' && tries < 10) return void setTimeout(tryShow, 3000).unref?.();
     logLine('tray_show', { result: r, tries });

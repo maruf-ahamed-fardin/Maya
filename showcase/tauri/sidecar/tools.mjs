@@ -146,7 +146,7 @@ const actionsOff = `File edits and commands are switched off. Tell the user to t
 
 // "hands": the bundled helper that captures one window or area and reads/controls other apps (hands/main.swift on
 // macOS, hands-win on Windows; same commands and JSON). A .mjs one (a test's fake) runs on this Node.
-const HANDS = process.env.ROAMIES_HANDS || '';
+const HANDS = process.env.MAYA_HANDS || process.env.ROAMIES_HANDS || '';
 // On Linux the helper's window commands are Hyprland only. Without Hyprland, leave the helper's features off and
 // keep the app's own screenshots and the rest of the desktop working.
 // HANDS_OK: the hands tools are offered (on macOS always, so they can say what is missing; on Linux only on Hyprland).
@@ -162,7 +162,7 @@ async function launchApp(name, hands) {
   const n = String(name).trim();
   if (!['darwin', 'win32'].includes(process.platform) || !n || /[/\\:]/.test(n) || checkOpen(n, HOME).level === BLOCK) return false;
   // Opened only to act in it: in background mode (the default) it opens behind the user's app, not in front (macOS).
-  const r = process.platform === 'win32' ? await winOpen(n) : await run('open', [...(process.env.ROAMIES_BG !== '0' ? ['-g'] : []), '-a', n]);
+  const r = process.platform === 'win32' ? await winOpen(n) : await run('open', [...((process.env.MAYA_BG ?? process.env.ROAMIES_BG) !== '0' ? ['-g'] : []), '-a', n]);
   if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${n}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; say so and carry on with the rest.`);
   if (r.err) return false;
   for (let i = 0; i < 30; i++) {
