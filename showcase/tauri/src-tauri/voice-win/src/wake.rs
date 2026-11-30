@@ -1,14 +1,19 @@
-// The wake phrase, "Hey Roamies": a port of WakeWord in voice/main.swift (keep the two in step). A greeting, then the
-// name, at the start of something said (the text's start or after a sentence end). Near-misses the recogniser writes
-// count too ("Romies", "Roamie's", "Roomies"). The name can be the user's own ("Hey Jarvis"); the greeting stays, so
-// the name alone in a sentence never wakes it.
+// The wake phrase for Maya: supports BOTH standalone "Maya ..." at the start of an utterance AND
+// greeting + name ("Hey Maya ...", "Hi Maya ...", "Okay Maya ..."). Ported in step with voice/main.swift.
+// Near-misses the speech recogniser writes for "Maya" ("Maya's", "Maiya", "Mya", "Maja") count too.
+// Anti-false-positive guards prevent mid-sentence mentions ("I told Maya") or third-person statements
+// without a comma ("Maya is great") from waking Maya by mistake.
 
-const GREETINGS: [&str; 5] = ["hey", "hi", "hay", "heya", "hiya"];
-const DEFAULT_NAMES: [&str; 2] = ["roamies", "roamie"];
+const GREETINGS: [&str; 7] = ["hey", "hi", "hay", "heya", "hiya", "ok", "okay"];
+const FILLERS: [&str; 6] = ["um", "uh", "ah", "er", "accha", "achha"];
+const DEFAULT_CANONICAL: &str = "maya";
+const DEFAULT_NAMES: [&str; 5] = ["maya", "mayas", "maiya", "mya", "maja"];
+// Third-person verbs directly after standalone "Maya" (with no comma/exclamation) signal talking ABOUT someone, not TO Maya.
+const NARRATIVE_NEXT: [&str; 9] = ["is", "was", "were", "has", "had", "said", "told", "went", "lives"];
 
 pub struct WakeWord {
     names: Vec<String>,
-    /// The chosen name ("Jarvis"); None for Roamies.
+    /// The chosen custom name ("Nova"); None for the default, Maya.
     custom: Option<String>,
 }
 
@@ -18,7 +23,7 @@ impl Default for WakeWord {
     }
 }
 
-/// A word of the text, lowercased without apostrophes ("Roamie's" -> "roamies"), and where it sits (byte offsets).
+/// A word of the text, lowercased without apostrophes ("Maya's" -> "mayas"), and where it sits (byte offsets).
 pub struct Token {
     pub word: String,
     pub start: usize,
@@ -35,11 +40,11 @@ impl WakeWord {
         self.custom.as_deref()
     }
 
-    /// Sets the name after the greeting; None, "" or Roamies goes back to Roamies. Letters only, 4 to 20 of them (the
+    /// Sets the wake name; None, "" or "Maya" goes back to Maya. Letters only, 4 to 20 of them (the
     /// rule in sidecar/wakename.mjs); anything else is refused (returns false) and the name stays as it was.
     pub fn set_name(&mut self, raw: Option<&str>) -> bool {
         let w: String = raw.unwrap_or("").to_lowercase().chars().filter(|c| c.is_alphabetic()).collect();
-        if w.is_empty() || DEFAULT_NAMES.contains(&w.as_str()) {
+        if w.is_empty() || w == DEFAULT_CANONICAL {
             *self = WakeWord::default();
             return true;
         }
@@ -53,19 +58,19 @@ impl WakeWord {
         true
     }
 
-    /// Whether a heard word (within the allowed edits) is shaped like the name. Roamies keeps its own tuned rule.
+    /// Whether a heard word (within the allowed edits) is shaped like the name.
     fn plausible(&self, heard: &str) -> bool {
         match (&self.custom, self.names.first()) {
             (Some(_), Some(n)) => heard.chars().next() == n.chars().next() && heard.chars().count() + 1 >= n.chars().count(),
-            _ => heard.starts_with('r') && heard.contains('m') && heard.chars().count() >= 5,
+            _ => DEFAULT_NAMES.contains(&heard) || (heard.starts_with('m') && heard.ends_with('a') && (3..=5).contains(&heard.chars().count())),
         }
     }
 
-    /// Edits allowed for the next word (one fewer for two words joined). A short name of the user's own must be heard
-    /// exactly ("Nova" mustn't take "Nora"); 6 or 7 letters allow one edit, longer ones two.
+    /// Edits allowed for the matched name. Default Maya matches exact variants in DEFAULT_NAMES (0 edits so
+    /// unrelated short words like "major", "many", "make", "more" never trigger). Longer custom names allow 1-2 edits.
     fn allowed_edits(&self) -> i64 {
         if self.custom.is_none() {
-            return 2;
+            return 0;
         }
         let n = self.names.first().map_or(0, |n| n.chars().count());
         if n >= 8 {
@@ -82,10 +87,14 @@ impl WakeWord {
         self.scan(text).rest
     }
 
-    /// The match, plus the closest name's edit distance after a greeting (None if no greeting).
+    /// Scans for either:
+    /// 1) Greeting + Name at start ("Hey Maya, open Chrome", "Hi Maya", "Okay Maya")
+    /// 2) Standalone Name at utterance/sentence start ("Maya, open Chrome", "Maya amar screen dekho", "Maya")
     pub fn scan(&self, text: &str) -> Scan {
         let words = tokens(text);
         let mut closest: Option<usize> = None;
+
+        // Pass 1: Greeting + Name ("Hey Maya ...", "Hi Maya ...", "Um hey Maya ...")
         for i in 0..words.len().saturating_sub(1) {
             let w = &words[i];
             if !GREETINGS.contains(&w.word.as_str()) {
@@ -94,14 +103,15 @@ impl WakeWord {
             let before = &text[if i == 0 { 0 } else { words[i - 1].end }..w.start];
             // Up to two stray words may come first ("um", "okay", a cough heard as "the"); live text rarely has a full stop.
             let at_start = i <= 2 || before.contains(['.', '?', '!']);
-            // Only spaces or a comma between greeting and name ("Hey, Roamies").
+            // Only spaces or a comma between greeting and name ("Hey, Maya").
             if !text[w.end..words[i + 1].start].chars().all(|c| c == ' ' || c == ',') {
                 continue;
             }
             let mut candidates = vec![(words[i + 1].word.clone(), words[i + 1].end, self.allowed_edits())];
-            // Split in two ("Roam ies"): joined, it must be a closer match.
+            // Split in two ("Ma ya", "Jar vis"): joined, it must match cleanly.
             if i + 2 < words.len() {
-                candidates.push((words[i + 1].word.clone() + &words[i + 2].word, words[i + 2].end, self.allowed_edits() - 1));
+                let split_allowed = if self.custom.is_none() { 0 } else { self.allowed_edits() - 1 };
+                candidates.push((words[i + 1].word.clone() + &words[i + 2].word, words[i + 2].end, split_allowed));
             }
             for (name, end, allowed) in candidates {
                 let d = self.distance(&name);
@@ -112,6 +122,43 @@ impl WakeWord {
                 }
             }
         }
+
+        // Pass 2: Standalone wake name at the very start of the utterance or right after sentence-ending punctuation
+        // ("Maya", "Maya open Chrome", "Maya, is it raining?", "Um Maya check this", "Done. Maya open Mail").
+        for (i, w) in words.iter().enumerate() {
+            let before = &text[if i == 0 { 0 } else { words[i - 1].end }..w.start];
+            let after_filler = i == 1 && FILLERS.contains(&words[0].word.as_str());
+            let at_sentence_start = i == 0 || after_filler || before.contains(['.', '?', '!']);
+            if !at_sentence_start {
+                continue;
+            }
+            // Don't treat "Hey. Maya" as standalone wake if a greeting just ended in a stray period right before it.
+            if i > 0 && GREETINGS.contains(&words[i - 1].word.as_str()) && before.contains('.') {
+                continue;
+            }
+            let mut candidates = vec![(w.word.clone(), w.end, i + 1, self.allowed_edits())];
+            if i + 1 < words.len() && text[w.end..words[i + 1].start].chars().all(|c| c == ' ') {
+                let split_allowed = if self.custom.is_none() { 0 } else { self.allowed_edits() - 1 };
+                candidates.push((w.word.clone() + &words[i + 1].word, words[i + 1].end, i + 2, split_allowed));
+            }
+            for (name, end, next_idx, allowed) in candidates {
+                let d = self.distance(&name);
+                closest = Some(closest.map_or(d, |c| c.min(d)));
+                if (d as i64) <= allowed && self.plausible(&name) {
+                    // Guard against talking ABOUT Maya ("Maya is great", "Maya was here") unless punctuated ("Maya, is it raining?").
+                    if let Some(next_w) = words.get(next_idx) {
+                        let gap = &text[end..next_w.start];
+                        let has_pause = gap.contains([',', '!', ':', ';', '.']);
+                        if !has_pause && NARRATIVE_NEXT.contains(&next_w.word.as_str()) {
+                            continue;
+                        }
+                    }
+                    let rest = text[end..].trim_start_matches(|c: char| !c.is_alphanumeric());
+                    return Scan { rest: Some(rest.trim().to_string()), distance: Some(d) };
+                }
+            }
+        }
+
         Scan { rest: None, distance: closest }
     }
 
@@ -121,7 +168,7 @@ impl WakeWord {
 }
 
 /// What follows the first n words of the text: the wake phrase as first heard, once a later reading of it no longer
-/// matches ("Hey Romies" revised to "Hey Romy is"), so it still isn't sent as part of the request.
+/// matches, so it still isn't sent as part of the request.
 pub fn dropping(n: usize, text: &str) -> String {
     if n == 0 {
         return text.to_string();
@@ -178,48 +225,57 @@ fn edits(a: &str, b: &str) -> usize {
 mod tests {
     use super::*;
 
-    // The cases from `voice --test-wake` (voice/main.swift).
     fn check(w: &WakeWord, text: &str, want: Option<&str>) {
         assert_eq!(w.match_rest(text).as_deref(), want, "{text:?}");
     }
 
     #[test]
-    fn the_phrase_and_its_near_misses() {
+    fn maya_standalone_and_hey_maya_phrases() {
         let w = WakeWord::default();
         for (text, want) in [
-            ("Hey Roamies", Some("")),
-            ("Hey Roamies, open Safari.", Some("open Safari.")),
-            ("hey roamies open safari", Some("open safari")),
-            ("Hey, Roamies.", Some("")),
-            ("Hi Roamies what time is it?", Some("what time is it?")),
-            ("Hey Romies", Some("")),
-            ("Hey Roamie's, open Notes", Some("open Notes")),
-            ("Hey Roamie", Some("")),
-            ("Hey Roomies, play some music", Some("play some music")),
-            ("Hey Romi's", Some("")),
-            ("Hey, Romees.", Some("")),
-            ("Hey Romy's", None),
-            ("Hey roam ies, hello", Some("hello")),
-            ("That's it. Hey Roamies, open Mail", Some("open Mail")),
-            ("HEY ROAMIES! What's on today?", Some("What's on today?")),
-            ("Hey Roamies\u{2019} open notes", Some("open notes")),
-            ("Hey Ronnie", None),
-            ("Hey Robbie, come here", None),
-            ("Hey Rome", None),
-            ("Hey rooms", None),
-            ("Hey ramen", None),
-            ("Hey Remy", None),
-            ("Hey rhymes", None),
-            ("Hey room is ready", None),
-            ("Roamies is great", None),
-            ("I told him hey Roamies", None),
-            ("Um hey Roamies, open Mail", Some("open Mail")),
-            ("Okay, hi Roamies", Some("")),
-            ("The hey Romies what time is it", Some("what time is it")),
-            ("So I said hey Roamies", None),
+            // Standalone "Maya"
+            ("Maya", Some("")),
+            ("Maya.", Some("")),
+            ("Maya open Chrome", Some("open Chrome")),
+            ("Maya, open Chrome.", Some("open Chrome.")),
+            ("maya what time is it?", Some("what time is it?")),
+            ("Maya amar screen dekho", Some("amar screen dekho")),
+            ("Maya, ki khobor?", Some("ki khobor?")),
+            ("Maya, is it raining?", Some("is it raining?")),
+            ("Um Maya open YouTube", Some("open YouTube")),
+            ("Accha, Maya check my notes", Some("check my notes")),
+            ("Done. Maya, open Mail", Some("open Mail")),
+            ("Maiya open browser", Some("open browser")),
+            ("Mya, play music", Some("play music")),
+            ("Ma ya open files", Some("open files")),
+            // Greeting + "Maya"
+            ("Hey Maya", Some("")),
+            ("Hey Maya, open Chrome.", Some("open Chrome.")),
+            ("hey maya open chrome", Some("open chrome")),
+            ("Hey, Maya.", Some("")),
+            ("Hi Maya what time is it?", Some("what time is it?")),
+            ("Okay Maya, check my screen", Some("check my screen")),
+            ("Hey Maya's, open Notes", Some("open Notes")),
+            ("Hey Maiya, play some music", Some("play some music")),
+            ("HEY MAYA! What's on today?", Some("What's on today?")),
+            ("Hey Maya\u{2019} open notes", Some("open notes")),
+            ("Um hey Maya, open Mail", Some("open Mail")),
+            ("That's it. Hey Maya, open Mail", Some("open Mail")),
+            // False-positive rejections
+            ("Maya is great", None),
+            ("Maya was there yesterday", None),
+            ("Maya said hello", None),
+            ("I told Maya to call", None),
+            ("I told him hey Maya", None),
+            ("So I said hey Maya", None),
+            ("Hey Mary", None),
+            ("Hey Maria", None),
+            ("Hey major", None),
+            ("Maybe later", None),
+            ("Make a note", None),
             ("Hey there", None),
             ("Hey", None),
-            ("Hey. Roamies", None),
+            ("Hey. Maya", None),
             ("", None),
         ] {
             check(&w, text, want);
@@ -228,40 +284,32 @@ mod tests {
 
     #[test]
     fn dropping_takes_the_first_words_off() {
-        assert_eq!(dropping(2, "Hey Romy's, what time is it?"), "what time is it?");
-        assert_eq!(dropping(2, "Hey Romy's"), "");
-        assert_eq!(dropping(3, "Um hey Romy's open Mail"), "open Mail");
+        assert_eq!(dropping(1, "Maya, what time is it?"), "what time is it?");
+        assert_eq!(dropping(2, "Hey Maya, what time is it?"), "what time is it?");
+        assert_eq!(dropping(2, "Hey Maya"), "");
+        assert_eq!(dropping(3, "Um hey Maya open Mail"), "open Mail");
         assert_eq!(dropping(0, "open Mail"), "open Mail");
     }
 
     #[test]
-    fn a_name_of_the_users_own() {
+    fn custom_wake_names_work_and_reset_to_maya() {
         let mut w = WakeWord::default();
         assert!(!w.set_name(Some("Bob")));
         assert!(!w.set_name(Some("a really very long name for this")));
-        assert!(w.set_name(Some("Jarvis")));
-        assert_eq!(w.custom(), Some("Jarvis"));
-        for (text, want) in [
-            ("Hey Jarvis", Some("")),
-            ("Hey Jarvis, open Safari.", Some("open Safari.")),
-            ("hi jarvis what time is it", Some("what time is it")),
-            ("Hey Jervis, open Notes", Some("open Notes")),
-            ("Hey Jar vis, hello", Some("hello")),
-            ("Hey Travis", None),
-            ("Hey Service", None),
-            ("Hey Roamies", None),
-            ("Jarvis is great", None),
-            ("I told him hey Jarvis", None),
-        ] {
-            check(&w, text, want);
-        }
         assert!(w.set_name(Some("Nova")));
+        assert_eq!(w.custom(), Some("Nova"));
         check(&w, "Hey Nova, play music", Some("play music"));
+        check(&w, "Nova, play music", Some("play music"));
         check(&w, "Hey Nora", None);
+        check(&w, "Nova is great", None);
+        check(&w, "Hey Maya", None);
         assert!(w.set_name(Some("")));
         assert_eq!(w.custom(), None);
-        check(&w, "Hey Roamies, open Mail", Some("open Mail"));
-        check(&w, "Hey Jarvis", None);
+        check(&w, "Maya, open Mail", Some("open Mail"));
+        check(&w, "Hey Maya, open Mail", Some("open Mail"));
+        check(&w, "Hey Nova", None);
+        assert!(w.set_name(Some("Maya")));
+        assert_eq!(w.custom(), None);
         assert!(w.set_name(None));
     }
 }

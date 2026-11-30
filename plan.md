@@ -31,8 +31,8 @@
 
 ### Phase 4: "Maya" Wake Word & Voice-First Engine (Steps 11–14)
 - [x] **Step 11:** Sidecar Default Wake Name (`Maya`), Voice-First Defaults (`wakeWord: true`, `replies: 'voice'`, `tts: 'gemini'`) & Bangla/Banglish Live Conversation (`wakename.mjs`, `live.mjs`)
-- [~] **Step 12:** Windows/Linux Wake Engine Upgrade (`voice-win/src/wake.rs`) — standalone `"Maya ..."` + `"Hey Maya"` + phonetic variants + anti-false-trigger guards
-- [ ] **Step 13:** Live Mode Wake Integration & macOS `voice/main.swift` Wake Sync
+- [x] **Step 12:** Windows/Linux Wake Engine Upgrade (`voice-win/src/wake.rs`, `main.rs`) — dual-trigger standalone `"Maya ..."` + `"Hey Maya / Hi Maya / Okay Maya"`, phonetic variants (`maiya`/`mya`), and anti-false-positive guards
+- [~] **Step 13:** Live Mode Wake Integration & macOS `voice/main.swift` Wake Sync
 - [ ] **Step 14:** Local Parakeet STT Model Path (`%LOCALAPPDATA%\Maya\models`) & Hands-Free Mic Silence Tuning
 
 ### Phase 5: Power Features, Second Brain & Safety (Steps 15–17)
