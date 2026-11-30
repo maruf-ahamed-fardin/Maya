@@ -27,10 +27,10 @@
 ### Phase 3: Maya Visual Look, Persona & UI (Steps 8–10)
 - [x] **Step 8:** Custom Maya App Icons, Tray Icon & Trademark Cleanup (`scripts/generate-maya-icons.mjs`, 15 PNGs + multi-res `icon.ico`)
 - [x] **Step 9:** Maya Glowing Orb & Desktop Overlay Theme (`Roamie.maya` orbital neural orb, `10-dither.js`, `desktop.html`, `host.js`)
-- [~] **Step 10:** Maya Personality, Bangla/English/Banglish System Prompt, Greeting & UI Copy (`sidekick.mjs`, `gemini.mjs`, `onboarding/`, `panel/`)
+- [x] **Step 10:** Maya Personality, Bangla/English/Banglish System Prompt, Greeting & UI Copy (`sidekick.mjs`, `gemini.mjs`, `lite.mjs`, `onboarding/`, `panel/`)
 
 ### Phase 4: "Maya" Wake Word & Voice-First Engine (Steps 11–14)
-- [ ] **Step 11:** Sidecar Default Wake Name (`Maya`), Voice-First Defaults (`wakeWord: true`, `replies: 'voice'`) & Default Gemini Voice
+- [~] **Step 11:** Sidecar Default Wake Name (`Maya`), Voice-First Defaults (`wakeWord: true`, `replies: 'voice'`) & Default Gemini Voice
 - [ ] **Step 12:** Windows/Linux Wake Engine Upgrade (`voice-win/src/wake.rs`) — standalone `"Maya ..."` + `"Hey Maya"` + phonetic variants + anti-false-trigger guards
 - [ ] **Step 13:** Live Mode Wake Integration & macOS `voice/main.swift` Wake Sync
 - [ ] **Step 14:** Local Parakeet STT Model Path (`%LOCALAPPDATA%\Maya\models`) & Hands-Free Mic Silence Tuning
