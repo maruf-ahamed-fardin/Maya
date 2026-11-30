@@ -38,10 +38,10 @@
 ### Phase 5: Power Features, Second Brain & Safety (Steps 15–17)
 - [x] **Step 15:** Second Brain / Personal Notes Folder Integration (`secondbrain.mjs`, `AGENTS.md`, `_context/`, read-only `_raw/`, `.agents/skills/`, wired into `tools.mjs` & `sidekick.mjs`)
 - [x] **Step 16:** Security & Safety Guardrails Audit (`safety.mjs` protecting `Maya/Data`, `Maya/Skills`, `secrets.json`, read-only `_raw/`, `HANDS_OFF` apps)
-- [~] **Step 17:** Free Google AI Studio Starter Configs (`docs/settings.gemini.example.json`, `docs/settings.local.example.json`) & Quickstart Docs
+- [x] **Step 17:** Free Google AI Studio Starter Configs (`docs/settings.gemini.example.json`, `docs/settings.local.example.json`, `docs/QUICKSTART_WINDOWS.md` + validation test)
 
 ### Phase 6: Testing, Windows Build & Release (Steps 18–20)
-- [ ] **Step 18:** Full Automated Test Suite (`npm test`, `cargo test`, dedicated `"Maya"` / `"Hey Maya"` / false-positive wake tests)
+- [~] **Step 18:** Full Automated Test Suite (`npm test`, sidecar `bundle.sh` verification, `cargo test` pending Rust install)
 - [ ] **Step 19:** Full Windows Release Build (`maya-voice.exe`, `maya-hands.exe`, bundled sidecar, Tauri `.exe`) & Desktop Smoke Test
 - [ ] **Step 20:** Installer Scripts (`get.ps1`, `get.sh`), GitHub Actions CI/Release Workflows & Upstream Sync Guide
 
