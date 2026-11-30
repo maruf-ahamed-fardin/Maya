@@ -89,12 +89,13 @@ jobs:
 
       # Developer ID certificate into a throwaway keychain (removed at the end of the job).
       - name: Import Apple signing certificate
-        if: runner.os == 'macOS' && secrets.APPLE_CERTIFICATE != ''
+        if: runner.os == 'macOS'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
         run: |
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then echo "No Apple signing certificate secret configured; skipping Developer ID import."; exit 0; fi
           KC="$RUNNER_TEMP/build.keychain-db"
           echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KC"
@@ -196,19 +197,23 @@ jobs:
 
       # Tauri notarizes the app inside; the DMG around it is a download of its own that macOS checks too.
       - name: Notarize the DMG
-        if: runner.os == 'macOS' && secrets.APPLE_ID != ''
+        if: runner.os == 'macOS'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -z "${APPLE_ID:-}" ]; then echo "No Apple notarization credentials configured; skipping DMG notarization."; exit 0; fi
           DMG=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -1)
           xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
           xcrun stapler staple "$DMG"
 
       - name: Check the signature and notarization
-        if: runner.os == 'macOS' && secrets.APPLE_ID != ''
+        if: runner.os == 'macOS'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
         run: |
+          if [ -z "${APPLE_ID:-}" ]; then echo "Unsigned macOS build; skipping signature/notarization check."; exit 0; fi
           APP=$(ls -d src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app | head -1)
           codesign --verify --deep --strict --verbose=2 "$APP"
           xcrun stapler validate "$APP"
@@ -226,8 +231,8 @@ jobs:
           [ $ok -eq 1 ]
 
       - name: Remove the signing keychain
-        if: always() && runner.os == 'macOS' && secrets.APPLE_CERTIFICATE != ''
-        run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
+        if: always() && runner.os == 'macOS'
+        run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true
 
       - name: Attach to a draft release
         env:
@@ -260,7 +265,6 @@ jobs:
 
   manifest:
     needs: build
-    if: secrets.TAURI_SIGNING_PRIVATE_KEY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -268,7 +272,9 @@ jobs:
       - name: Write latest.json for the in-app updater
         env:
           GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then echo "No TAURI_SIGNING_PRIVATE_KEY configured; skipping latest.json updater manifest."; exit 0; fi
           VER=$(node -p "require('./showcase/tauri/src-tauri/tauri.conf.json').version")
           TAG="${GITHUB_REF_NAME}"; [[ "$TAG" == v* ]] || TAG="v$VER"
           mkdir -p sigs && gh release download "$TAG" -p '*.sig' -D sigs

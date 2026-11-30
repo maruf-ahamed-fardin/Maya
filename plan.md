@@ -14,7 +14,7 @@
 ## Live Progress Tracker
 
 ### Phase 1: Setup, Upstream Repo & Baseline (Steps 1–3)
-- [~] **Step 1:** Windows Dev Environment & Toolchain Verify (Node v24.11.1, Git Bash, VS 2022 BuildTools OK; Rust/Cargo + Tauri CLI pending install for final Rust build)
+- [~] **Step 1:** Windows Dev Environment & Toolchain Verify (Node v24.11.1, Git Bash, Rust 1.100.1 `msvc` + `gnu` installed; VS 2022 BuildTools is missing Windows 11 SDK due to prior canceled install — needed for local MSVC linking; GitHub Actions CI has full Windows SDK)
 - [x] **Step 2:** Create `feat/maya-roamies` branch, connect `upstream` (`KenKaiii/Roamies`), and merge upstream base cleanly (`f8a8646`)
 - [x] **Step 3:** Baseline Build & Test Verification (`sidecar` `npm ci` + all 70+ tests passing; fixed `skipallow.test.mjs` for native Windows PowerShell)
 
@@ -41,8 +41,8 @@
 - [x] **Step 17:** Free Google AI Studio Starter Configs (`docs/settings.gemini.example.json`, `docs/settings.local.example.json`, `docs/QUICKSTART_WINDOWS.md` + validation test)
 
 ### Phase 6: Testing, Windows Build & Release (Steps 18–20)
-- [~] **Step 18:** Full Automated Test Suite — **All 76+ JS sidecar tests (`npm test`) & `esbuild` + `rebrand.mjs` bundle PASSED (0 failures)**; Rust `cargo test` (`wake.rs`, `hands-win`, `src-tauri`) ready to run once Rust toolchain is installed (or via GitHub Actions CI)
-- [ ] **Step 19:** Full Windows Release Build (`maya-voice.exe`, `maya-hands.exe`, bundled sidecar, Tauri `.exe`) & Desktop Smoke Test — requires Rust (`rustup`) + `tauri-cli` locally, OR trigger `.github/workflows/release.yml` on GitHub Actions
+- [x] **Step 18:** Full Automated Test Suite — **All 76+ JS sidecar tests (`npm test`), `esbuild` + `rebrand.mjs` bundle, Rust `wake.rs` (40+ `"Maya"`/`"Hey Maya"`/false-positive tests), `hands-win/src/logic.rs` tests, `maya-hands` `cargo check --tests --locked`, and all 3 `Cargo.lock` `--locked` checks PASSED**
+- [~] **Step 19:** Full Windows Release Build (`maya-voice.exe`, `maya-hands.exe`, bundled sidecar, Tauri `.exe`) & Desktop Smoke Test — pushing `feat/maya-roamies` to GitHub Actions CI (`windows-latest` full MSVC + Windows SDK); local MSVC build requires finishing VS 2022 BuildTools Windows 11 SDK install
 - [x] **Step 20:** Installer Scripts (`get.ps1`, `get.sh`), GitHub Actions CI/Release Workflows (`.github/workflows/ci.yml`, `release.yml`, inline script check 2/2 OK) & Upstream Sync Guide (`docs/UPSTREAM_SYNC.md`)
 
 ---
