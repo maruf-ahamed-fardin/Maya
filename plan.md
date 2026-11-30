@@ -25,8 +25,8 @@
 - [x] **Step 7:** Sidecar Internal Branding & OAuth Callback Pages (`rebrand.mjs`, `about.mjs`, `sidecar/package.json`, `MAYA_*` env vars, diagnostics logs)
 
 ### Phase 3: Maya Visual Look, Persona & UI (Steps 8–10)
-- [~] **Step 8:** Custom Maya App Icons, Tray Icon & Trademark Cleanup
-- [ ] **Step 9:** Maya Glowing Orb & Desktop Overlay Theme (`showcase/maya` / canvas theme & reticle)
+- [x] **Step 8:** Custom Maya App Icons, Tray Icon & Trademark Cleanup (`scripts/generate-maya-icons.mjs`, 15 PNGs + multi-res `icon.ico`)
+- [~] **Step 9:** Maya Glowing Orb & Desktop Overlay Theme (`showcase/roamies/` canvas orb & reticle)
 - [ ] **Step 10:** Maya Personality, Bangla/English/Banglish System Prompt, Greeting & UI Copy (`onboarding/`, `panel/`)
 
 ### Phase 4: "Maya" Wake Word & Voice-First Engine (Steps 11–14)
