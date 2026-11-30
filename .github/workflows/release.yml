@@ -150,7 +150,11 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: ./build.sh release --target ${{ matrix.target }}
+        run: |
+          # Tauri treats even empty APPLE_ID / TAURI_SIGNING_PRIVATE_KEY env vars as set; unset them for unsigned builds.
+          [ -n "${APPLE_ID:-}" ] || unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          ./build.sh release --target ${{ matrix.target }}
 
       # CI only runs the debug build; this installs the real installer the way users do (silently, per user) and checks
       # every part landed, the helpers start from where they were installed, and the app starts its sidecar.
