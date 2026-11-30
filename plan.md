@@ -41,9 +41,9 @@
 - [x] **Step 17:** Free Google AI Studio Starter Configs (`docs/settings.gemini.example.json`, `docs/settings.local.example.json`, `docs/QUICKSTART_WINDOWS.md` + validation test)
 
 ### Phase 6: Testing, Windows Build & Release (Steps 18–20)
-- [~] **Step 18:** Full Automated Test Suite (`npm test`, sidecar `bundle.sh` verification, `cargo test` pending Rust install)
-- [ ] **Step 19:** Full Windows Release Build (`maya-voice.exe`, `maya-hands.exe`, bundled sidecar, Tauri `.exe`) & Desktop Smoke Test
-- [ ] **Step 20:** Installer Scripts (`get.ps1`, `get.sh`), GitHub Actions CI/Release Workflows & Upstream Sync Guide
+- [~] **Step 18:** Full Automated Test Suite — **All 76+ JS sidecar tests (`npm test`) & `esbuild` + `rebrand.mjs` bundle PASSED (0 failures)**; Rust `cargo test` (`wake.rs`, `hands-win`, `src-tauri`) ready to run once Rust toolchain is installed (or via GitHub Actions CI)
+- [ ] **Step 19:** Full Windows Release Build (`maya-voice.exe`, `maya-hands.exe`, bundled sidecar, Tauri `.exe`) & Desktop Smoke Test — requires Rust (`rustup`) + `tauri-cli` locally, OR trigger `.github/workflows/release.yml` on GitHub Actions
+- [x] **Step 20:** Installer Scripts (`get.ps1`, `get.sh`), GitHub Actions CI/Release Workflows (`.github/workflows/ci.yml`, `release.yml`, inline script check 2/2 OK) & Upstream Sync Guide (`docs/UPSTREAM_SYNC.md`)
 
 ---
 
