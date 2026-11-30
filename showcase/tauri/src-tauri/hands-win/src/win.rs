@@ -208,14 +208,17 @@ pub fn elevated_above_me(pid: u32) -> bool {
     el == Some(true)
 }
 
-/// Never point at Roamies itself (its overlay windows cover every screen).
+/// Never point at Maya itself (its overlay windows cover every screen).
 pub fn is_roamies(pid: u32, exe: &str) -> bool {
     static ME: OnceLock<(u32, Option<u32>)> = OnceLock::new();
     let (me, parent) = *ME.get_or_init(|| {
         let me = std::process::id();
         (me, parent_pid(me))
     });
-    pid == me || Some(pid) == parent || ["roamies", "roamies-voice", "roamies-hands"].contains(&exe.to_lowercase().as_str())
+    pid == me
+        || Some(pid) == parent
+        || ["maya", "maya-voice", "maya-hands", "roamies", "roamies-voice", "roamies-hands"]
+            .contains(&exe.to_lowercase().as_str())
 }
 
 // ---------- windows ----------

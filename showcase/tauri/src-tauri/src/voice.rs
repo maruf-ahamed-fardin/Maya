@@ -29,7 +29,7 @@ pub(crate) fn last_voice_exit() -> Value {
 }
 
 pub(crate) fn voice_binary() -> Option<PathBuf> {
-    helper_binary("roamies-voice")
+    helper_binary("maya-voice").or_else(|| helper_binary("roamies-voice"))
 }
 
 pub(crate) fn start_voice(app: &AppHandle) {
@@ -52,9 +52,9 @@ pub(crate) fn start_voice(app: &AppHandle) {
     if let Ok(dir) = app.path().resource_dir() {
         cmd.arg("--ort").arg(dir.join(if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" }));
     }
-    // Debug builds: ROAMIES_TEST_AUDIO=<wav> stands in for the microphone, to test talking with no mic (CI, Docker).
+    // Debug builds: MAYA_TEST_AUDIO=<wav> stands in for the microphone, to test talking with no mic (CI, Docker).
     #[cfg(debug_assertions)]
-    if let Some(wav) = std::env::var_os("ROAMIES_TEST_AUDIO") {
+    if let Some(wav) = std::env::var_os("MAYA_TEST_AUDIO").or_else(|| std::env::var_os("ROAMIES_TEST_AUDIO")) {
         cmd.arg("--test-audio").arg(wav);
     }
     let mut child = match hide_console(&mut cmd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log_stdio("sidekick-voice.log")).spawn() {

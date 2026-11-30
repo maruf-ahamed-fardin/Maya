@@ -3039,8 +3039,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "roamies"
-version = "0.1.53"
+name = "maya"
+version = "0.1.0"
 dependencies = [
  "global-hotkey",
  "gtk",

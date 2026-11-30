@@ -28,19 +28,19 @@ case "$TRIPLE" in
     for dll in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do cp "$sys32/$dll" src-tauri/vcruntime/; done
     for h in voice hands; do
       cargo build --release --locked --manifest-path "src-tauri/$h-win/Cargo.toml" --target "$TRIPLE"
-      cp "src-tauri/$h-win/target/$TRIPLE/release/roamies-$h.exe" "src-tauri/binaries/roamies-$h-$TRIPLE.exe"
+      cp "src-tauri/$h-win/target/$TRIPLE/release/maya-$h.exe" "src-tauri/binaries/maya-$h-$TRIPLE.exe"
     done ;;
   *-linux-*)
     mkdir -p src-tauri/binaries
     cargo build --release --locked --manifest-path src-tauri/voice-win/Cargo.toml --target "$TRIPLE"
-    cp "src-tauri/voice-win/target/$TRIPLE/release/roamies-voice" "src-tauri/binaries/roamies-voice-$TRIPLE"
+    cp "src-tauri/voice-win/target/$TRIPLE/release/maya-voice" "src-tauri/binaries/maya-voice-$TRIPLE"
     # The hands helper is a Python script (hands-linux/README.md says what it needs). Tauri bundles it as an
     # external binary, and in dev it goes beside the debug app, which is where the app looks for it.
-    install -m 755 src-tauri/hands-linux/roamies-hands "src-tauri/binaries/roamies-hands-$TRIPLE"
+    install -m 755 src-tauri/hands-linux/roamies-hands "src-tauri/binaries/maya-hands-$TRIPLE"
     if [ "$MODE" = dev ]; then
       DEV="src-tauri/target/debug"; [ -n "$TARGET" ] && DEV="src-tauri/target/$TARGET/debug"
       mkdir -p "$DEV"
-      install -m 755 src-tauri/hands-linux/roamies-hands "$DEV/roamies-hands"
+      install -m 755 src-tauri/hands-linux/roamies-hands "$DEV/maya-hands"
     fi ;;
 esac
 cd src-tauri
