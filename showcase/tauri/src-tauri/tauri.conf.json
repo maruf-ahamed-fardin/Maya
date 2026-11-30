@@ -34,5 +34,14 @@
     "externalBin": [
       "binaries/maya-node"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
