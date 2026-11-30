@@ -174,8 +174,8 @@ assert.deepEqual(checkFolder('~/Cloud', TMP), { ok: true, dir: path.join(TMP, 'C
 // The store says when memory couldn't be read (trusted: false) or came from a newer Roamies (readOnly).
 {
   const fresh = async (name, files = {}) => {
-    process.env.ROAMIES_DATA_DIR = path.join(TMP, name);
-    const dir = path.join(TMP, name, 'Roamies', 'Data');
+    process.env.MAYA_DATA_DIR = path.join(TMP, name);
+    const dir = path.join(TMP, name, 'Maya', 'Data');
     fs.mkdirSync(dir, { recursive: true });
     for (const [n, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), text);
     return (await import(`../store.mjs?${name}`)).syncSnapshot();
@@ -189,6 +189,6 @@ assert.deepEqual(checkFolder('~/Cloud', TMP), { ok: true, dir: path.join(TMP, 'C
   assert.equal(broken.commitments.length, 0);
   const newer = await fresh('newer', { 'memory.json': JSON.stringify({ version: 2, commitments: [] }) });
   assert.ok(newer.readOnly && !newer.trusted, 'memory from a newer Roamies');
-  delete process.env.ROAMIES_DATA_DIR;
+  delete process.env.MAYA_DATA_DIR;
 }
 console.log('sync tests: passed');

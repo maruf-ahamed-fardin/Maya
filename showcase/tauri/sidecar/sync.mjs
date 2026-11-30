@@ -12,12 +12,12 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const SUBDIR = 'Roamies Sync';
+export const SUBDIR = 'Maya Sync';
 export const HEADER = 'sync.json';
 export const KEY_NAME = 'sync-key'; // the secret store's name for this computer's copy of the key
 export const MIN_PASSPHRASE = 8;
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
-const CHECK = 'roamies-sync';
+const CHECK = 'maya-sync';
 
 // ---------- encryption ----------
 /** The folder key from the passphrase and the folder's salt (scrypt; about a tenth of a second, at setup only). */
