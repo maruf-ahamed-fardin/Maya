@@ -36,9 +36,9 @@
 - [x] **Step 14:** Local Parakeet STT Model Path (`%LOCALAPPDATA%\Maya\models`) & Hands-Free Mic Silence Tuning (`WAKE_PAUSE = 0.55s`, `WAKE_COOLDOWN = 1.2s`)
 
 ### Phase 5: Power Features, Second Brain & Safety (Steps 15–17)
-- [~] **Step 15:** Second Brain / Personal Notes Folder Integration (`AGENTS.md`, `_context/`, read-only `_raw/`, `.agents/skills/`)
-- [ ] **Step 16:** Security & Safety Guardrails Audit (`safety.mjs` protecting `Maya/Data`, `Maya/Skills`, secrets, `HANDS_OFF` apps)
-- [ ] **Step 17:** Free Google AI Studio Starter Configs (`settings.live.example.json`, `settings.classic.example.json`) & Windows Shortcuts
+- [x] **Step 15:** Second Brain / Personal Notes Folder Integration (`secondbrain.mjs`, `AGENTS.md`, `_context/`, read-only `_raw/`, `.agents/skills/`, wired into `tools.mjs` & `sidekick.mjs`)
+- [x] **Step 16:** Security & Safety Guardrails Audit (`safety.mjs` protecting `Maya/Data`, `Maya/Skills`, `secrets.json`, read-only `_raw/`, `HANDS_OFF` apps)
+- [~] **Step 17:** Free Google AI Studio Starter Configs (`docs/settings.gemini.example.json`, `docs/settings.local.example.json`) & Quickstart Docs
 
 ### Phase 6: Testing, Windows Build & Release (Steps 18–20)
 - [ ] **Step 18:** Full Automated Test Suite (`npm test`, `cargo test`, dedicated `"Maya"` / `"Hey Maya"` / false-positive wake tests)
