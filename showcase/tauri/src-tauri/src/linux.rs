@@ -61,7 +61,7 @@ pub(crate) fn init() {
 
 fn trace() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("ROAMIES_TRACE").is_some())
+    *ON.get_or_init(|| std::env::var_os("MAYA_TRACE").is_some() || std::env::var_os("ROAMIES_TRACE").is_some())
 }
 
 // ---------- click-through by region ----------
@@ -510,10 +510,10 @@ fn exec_quoted(path: &str) -> Option<String> {
     Some(out)
 }
 
-/// The XDG autostart entry that starts Roamies when the user logs in.
+/// The XDG autostart entry that starts Maya when the user logs in.
 fn autostart_entry(program: &str) -> Option<String> {
     let exec = exec_quoted(program)?;
-    Some(format!("[Desktop Entry]\nType=Application\nName=Roamies\nComment=AI desktop companions\nExec={exec}\nIcon=roamies\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"))
+    Some(format!("[Desktop Entry]\nType=Application\nName=Maya\nComment=Voice-first AI desktop companion\nExec={exec}\nIcon=maya\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"))
 }
 
 /// Whether an autostart entry is switched on: desktops' own "startup apps" settings switch one off by adding
@@ -567,7 +567,7 @@ fn points_nowhere(entry: &str, exists: impl Fn(&Path) -> bool) -> bool {
 
 fn autostart_file() -> Option<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(config.join("autostart").join("roamies.desktop"))
+    Some(config.join("autostart").join("maya.desktop"))
 }
 
 /// Open at Login: an entry in ~/.config/autostart, which GNOME, KDE and the other XDG desktops all run. It starts
@@ -606,6 +606,9 @@ pub(crate) fn login_item(set: Option<bool>, installed: bool) -> (bool, bool) {
 /// The program as a shell word, for commands people bind to keys (`<this> --talk`): plain `roamies` when that's
 /// what the package installed on PATH, else the AppImage or binary's full path, single-quoted if it needs it.
 fn launch_word(program: &str) -> String {
+    if program == "/usr/bin/maya" || program == "/usr/local/bin/maya" {
+        return "maya".into();
+    }
     if program == "/usr/bin/roamies" || program == "/usr/local/bin/roamies" {
         return "roamies".into();
     }
@@ -616,14 +619,14 @@ fn launch_word(program: &str) -> String {
 }
 
 pub(crate) fn launch_command() -> String {
-    let program = appimage().or_else(|| std::env::current_exe().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "roamies".into());
+    let program = appimage().or_else(|| std::env::current_exe().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "maya".into());
     launch_word(&program)
 }
 
 /// Where a copy installed from a .deb or .rpm gets its update: the package manager owns those files, so the app
 /// can't swap itself as an AppImage can.
 pub(crate) fn open_releases_page() {
-    let _ = std::process::Command::new("xdg-open").arg("https://github.com/KenKaiii/Roamies/releases/latest").stdin(std::process::Stdio::null()).spawn();
+    let _ = std::process::Command::new("xdg-open").arg("https://github.com/maruf-ahamed-fardin/Maya/releases/latest").stdin(std::process::Stdio::null()).spawn();
 }
 
 #[cfg(test)]
@@ -659,9 +662,9 @@ mod tests {
 
     #[test]
     fn the_autostart_entry_quotes_the_program() {
-        let e = autostart_entry("/home/kai/Apps/Roamies 0.1.33.AppImage").expect("an entry");
-        assert!(e.starts_with("[Desktop Entry]\nType=Application\nName=Roamies\n"));
-        assert!(e.contains("\nExec=\"/home/kai/Apps/Roamies 0.1.33.AppImage\"\n"), "{e}");
+        let e = autostart_entry("/home/kai/Apps/Maya 0.1.0.AppImage").expect("an entry");
+        assert!(e.starts_with("[Desktop Entry]\nType=Application\nName=Maya\n"));
+        assert!(e.contains("\nExec=\"/home/kai/Apps/Maya 0.1.0.AppImage\"\n"), "{e}");
         assert_eq!(exec_quoted("/usr/bin/roamies").as_deref(), Some("\"/usr/bin/roamies\""));
         // Characters a shell or the desktop would act on stay literal.
         assert_eq!(exec_quoted("/opt/a$b/50%/q\"t/b`t").as_deref(), Some("\"/opt/a\\\\$b/50%%/q\\\\\"t/b\\\\`t\""));
