@@ -89,7 +89,7 @@ jobs:
 
       # Developer ID certificate into a throwaway keychain (removed at the end of the job).
       - name: Import Apple signing certificate
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && secrets.APPLE_CERTIFICATE != ''
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -161,25 +161,25 @@ jobs:
           if (-not $setup) { throw 'No installer was built' }
           $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode) { throw "The installer failed (exit code $($p.ExitCode))" }
-          $app = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Roamies'), (Join-Path $env:ProgramFiles 'Roamies') -Filter roamies.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $app) { throw 'roamies.exe is not where the installer puts it' }
+          $app = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Maya'), (Join-Path $env:ProgramFiles 'Maya') -Filter maya.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { throw 'maya.exe is not where the installer puts it' }
           $dir = $app.DirectoryName
           "Installed in $dir"
-          $missing = @('roamies-node.exe', 'roamies-voice.exe', 'roamies-hands.exe', 'sidecar/sidekick.mjs', 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'onnxruntime.dll') | Where-Object { -not (Test-Path (Join-Path $dir $_)) }
+          $missing = @('maya-node.exe', 'maya-voice.exe', 'maya-hands.exe', 'sidecar/sidekick.mjs', 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'onnxruntime.dll') | Where-Object { -not (Test-Path (Join-Path $dir $_)) }
           if ($missing) { throw "The installed app is missing: $($missing -join ', ')" }
-          & (Join-Path $dir 'roamies-hands.exe') --self-test
+          & (Join-Path $dir 'maya-hands.exe') --self-test
           if ($LASTEXITCODE) { throw "The installed hands helper failed its self-test ($LASTEXITCODE)" }
-          $ort = & (Join-Path $dir 'roamies-voice.exe') --test-ort
+          $ort = & (Join-Path $dir 'maya-voice.exe') --test-ort
           if ($LASTEXITCODE) { throw "The installed voice helper couldn't run ONNX Runtime: $ort" }
-          $perms = & (Join-Path $dir 'roamies-voice.exe') --perms
+          $perms = & (Join-Path $dir 'maya-voice.exe') --perms
           if (-not ($perms -match '"type":"perms"')) { throw "The installed voice helper didn't start: $perms" }
           # Voice off so the first run doesn't download the voice model.
-          $data = Join-Path $env:RUNNER_TEMP 'roamies-installed'
+          $data = Join-Path $env:RUNNER_TEMP 'maya-installed'
           New-Item -ItemType Directory -Force $data | Out-Null
           Set-Content (Join-Path $data 'sidekick.json') '{"onboarded":true,"setupVersion":2,"voice":false}'
-          $env:ROAMIES_DATA_DIR = $data
+          $env:MAYA_DATA_DIR = $data
           $run = Start-Process -FilePath $app.FullName -PassThru
-          $logs = Join-Path $data 'Roamies/Data/logs' # the old-layout sidekick.json above moves in there first
+          $logs = Join-Path $data 'Maya/Data/logs' # the old-layout sidekick.json above moves in there first
           $started = $false
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 1
@@ -189,14 +189,14 @@ jobs:
           $alive = -not $run.HasExited
           if ($alive) { taskkill /PID $run.Id /T /F | Out-Null }
           if (-not ($started -and $alive)) {
-            Get-Content (Join-Path $env:USERPROFILE 'Roamies/Data/logs/sidekick.log') -ErrorAction SilentlyContinue | Select-Object -Last 40
-            throw "The installed Roamies didn't start its sidecar (started: $started, still running: $alive)"
+            Get-Content (Join-Path $env:USERPROFILE 'Maya/Data/logs/sidekick.log') -ErrorAction SilentlyContinue | Select-Object -Last 40
+            throw "The installed Maya didn't start its sidecar (started: $started, still running: $alive)"
           }
-          "The installed Roamies started its sidecar (pid $($run.Id))"
+          "The installed Maya started its sidecar (pid $($run.Id))"
 
       # Tauri notarizes the app inside; the DMG around it is a download of its own that macOS checks too.
       - name: Notarize the DMG
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && secrets.APPLE_ID != ''
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
@@ -207,7 +207,7 @@ jobs:
           xcrun stapler staple "$DMG"
 
       - name: Check the signature and notarization
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && secrets.APPLE_ID != ''
         run: |
           APP=$(ls -d src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app | head -1)
           codesign --verify --deep --strict --verbose=2 "$APP"
@@ -226,7 +226,7 @@ jobs:
           [ $ok -eq 1 ]
 
       - name: Remove the signing keychain
-        if: always() && runner.os == 'macOS'
+        if: always() && runner.os == 'macOS' && secrets.APPLE_CERTIFICATE != ''
         run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
 
       - name: Attach to a draft release
@@ -235,33 +235,32 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           [[ "$TAG" == v* ]] || TAG="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "Roamies $TAG" --generate-notes || true
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "Maya $TAG" --generate-notes || true
           shopt -s nullglob
           B=src-tauri/target/${{ matrix.target }}/release/bundle
           files=($B/dmg/*.dmg $B/nsis/*-setup.exe $B/appimage/*.AppImage $B/deb/*.deb $B/rpm/*.rpm)
           [ ${#files[@]} -gt 0 ] || { echo "No installers were built"; exit 1; }
-          # Update bundles: both Macs produce Roamies.app.tar.gz, so name them per architecture.
+          # Optional signed update bundles (present when TAURI_SIGNING_PRIVATE_KEY + updater artifacts are enabled).
           VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
           if [ "$RUNNER_OS" = macOS ]; then
             ARCH=$([ "${{ matrix.target }}" = aarch64-apple-darwin ] && echo aarch64 || echo x64)
-            [ -f $B/macos/Roamies.app.tar.gz.sig ] || { echo "::error::No signed update bundle was built"; exit 1; }
-            cp $B/macos/Roamies.app.tar.gz "Roamies_${VER}_${ARCH}.app.tar.gz"
-            cp $B/macos/Roamies.app.tar.gz.sig "Roamies_${VER}_${ARCH}.app.tar.gz.sig"
-            files+=("Roamies_${VER}_${ARCH}.app.tar.gz" "Roamies_${VER}_${ARCH}.app.tar.gz.sig")
+            if [ -f $B/macos/Maya.app.tar.gz.sig ]; then
+              cp $B/macos/Maya.app.tar.gz "Maya_${VER}_${ARCH}.app.tar.gz"
+              cp $B/macos/Maya.app.tar.gz.sig "Maya_${VER}_${ARCH}.app.tar.gz.sig"
+              files+=("Maya_${VER}_${ARCH}.app.tar.gz" "Maya_${VER}_${ARCH}.app.tar.gz.sig")
+            fi
           elif [ "$RUNNER_OS" = Linux ]; then
-            # In-app updates on Linux replace the AppImage; .deb and .rpm copies are pointed to the release page.
             sigs=($B/appimage/*.AppImage.sig)
-            [ ${#sigs[@]} -gt 0 ] || { echo "::error::No signed update AppImage was built"; exit 1; }
-            files+=("${sigs[@]}")
+            [ ${#sigs[@]} -gt 0 ] && files+=("${sigs[@]}")
           else
             sigs=($B/nsis/*-setup.exe.sig)
-            [ ${#sigs[@]} -gt 0 ] || { echo "::error::No signed update installer was built"; exit 1; }
-            files+=("${sigs[@]}")
+            [ ${#sigs[@]} -gt 0 ] && files+=("${sigs[@]}")
           fi
           gh release upload "$TAG" "${files[@]}" --clobber
 
   manifest:
     needs: build
+    if: secrets.TAURI_SIGNING_PRIVATE_KEY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -282,15 +281,15 @@ jobs:
             const api = Object.fromEntries(JSON.parse(fs.readFileSync("assets.json", "utf8")).assets.map((a) => [a.name, a.apiUrl]));
             const link = (f) => { if (!api[f]) throw new Error(`${f} is not on the release`); return api[f]; };
             const platforms = {
-              "darwin-aarch64": `Roamies_${VER}_aarch64.app.tar.gz`,
-              "darwin-x86_64": `Roamies_${VER}_x64.app.tar.gz`,
-              "windows-x86_64": `Roamies_${VER}_x64-setup.exe`,
+              "darwin-aarch64": `Maya_${VER}_aarch64.app.tar.gz`,
+              "darwin-x86_64": `Maya_${VER}_x64.app.tar.gz`,
+              "windows-x86_64": `Maya_${VER}_x64-setup.exe`,
             };
             // The Linux beta leg may have failed: its AppImage is listed only when it and its signature are there.
-            const linux = `Roamies_${VER}_amd64.AppImage`;
+            const linux = `Maya_${VER}_amd64.AppImage`;
             if (api[linux] && fs.existsSync("sigs/" + linux + ".sig")) platforms["linux-x86_64"] = linux;
             else console.log("No Linux AppImage on this release: latest.json leaves Linux out.");
-            const out = { version: VER, notes: `Roamies ${VER}`, pub_date: new Date().toISOString(), platforms: {} };
+            const out = { version: VER, notes: `Maya ${VER}`, pub_date: new Date().toISOString(), platforms: {} };
             for (const [k, f] of Object.entries(platforms)) out.platforms[k] = { signature: sig(f + ".sig"), url: link(f) };
             fs.writeFileSync("latest.json", JSON.stringify(out, null, 2));
           '
