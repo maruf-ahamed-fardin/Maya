@@ -51,7 +51,8 @@ import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } fr
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES, fishVoiceId } from './fish.mjs';
-import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_VOICES } from './gemini.mjs';
+import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_PITCH, GEMINI_VOICES } from './gemini.mjs';
+import { GeminiLiveClient, canUseFastLive, liveSystemPrompt } from './geminilive.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
@@ -116,7 +117,7 @@ const PROVIDER_LABELS = { ...Object.fromEntries(AUTH_PROVIDERS.map((p) => [p.val
 // What a sign-in is called (the product), where the provider's label is the company.
 const SIGNIN_NAMES = { anthropic: 'Claude', openai: 'ChatGPT' };
 const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);
-const FAST = { anthropic: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gemini-3.8-flash' };
+const FAST = { anthropic: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gemini-3.1-flash-lite' };
 
 // ---------- config ----------
 // On Windows, Ctrl+Alt is AltGr on many keyboards (Ctrl+Alt+S types "ś" in Polish), so it uses Ctrl+Shift.
@@ -124,7 +125,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
   ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL' };
 const DEFAULTS = {
-  provider: 'gemini', model: 'gemini-3.8-flash', sound: true, allowActions: false, skipAllow: false, voice: true,
+  provider: 'gemini', model: 'gemini-3.1-flash-lite', sound: true, allowActions: false, skipAllow: false, voice: true,
   secondBrain: null, // personal notes folder (secondbrain.mjs): '~/Notes' or { root, raw, context, research, projects, agents }
   heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)
   hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)
@@ -135,9 +136,9 @@ const DEFAULTS = {
   mcpTrustAll: false, // one switch: every connection's tools run without the bubble
   backups: false, // the master switch for backup models when one is at its limit or unavailable
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
-  efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
+  efforts: { default: 'off' }, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
-  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: true, setupVersion: 0, size: 'default', look: 'maya', introDone: false,
+  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: true, liveVoice: true, liveFast: true, setupVersion: 0, size: 'default', look: 'maya', introDone: false,
   replies: 'voice', // 'voice': spoken (with Gemini, Fish Audio or VoiceStudio) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
   tts: 'gemini', // which one speaks: 'gemini' (free AI Studio key), 'fish' (Fish Audio) or 'voicestudio' (local)
@@ -269,6 +270,19 @@ const speech = createSpeaker({
     say(voiceProblemText(what, tts().name), 'concerned');
   },
 });
+const geminiLive = new GeminiLiveClient({ log: (k, d) => logLine(k, d) });
+const livePromptForFast = () => liveSystemPrompt({
+  name: lookName(),
+  style: LOOK_STYLE[config.look] ?? LOOK_STYLE.maya,
+  userName,
+  live,
+  facts: listFacts().slice(-12).map((f) => f.text),
+});
+async function prewarmGeminiLive() {
+  if (config.liveFast === false || config.provider !== 'gemini' || tts().id !== 'gemini' || !VOICE_ON()) return;
+  const [k] = await voiceKey('gemini').catch(() => [null]);
+  if (k) geminiLive.prewarm({ key: k, voice: geminiVoice(), system: livePromptForFast() });
+}
 // The Gemini voice speaks with the AI's Gemini key unless it has one of its own: after that key is added, changed or
 // removed on the Model page, the voice follows.
 async function syncGeminiVoiceKey() {
@@ -1318,6 +1332,7 @@ async function lessonPass(r, correction) {
 function freshSession(why) {
   const old = session;
   session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; pendingFold = null; lastInput = null; quizDone = null; lastRequest = null; pruneSessions();
+  geminiLive.reset();
   return why && old?.messages.length ? memoryPass(old, why) : Promise.resolve([]);
 }
 
@@ -1468,6 +1483,7 @@ function startLive(why) {
   // would otherwise keep hiding what's heard).
   clearInterval(live.timer);
   live.timer = setInterval(() => { if (busy || voiceBusy || saidPending) live.last = Date.now(); else if (Date.now() - live.last > LIVE_IDLE) endLive('idle'); }, 5000);
+  prewarmGeminiLive();
   logLine('live', { start: why });
   ui({ kind: 'live', on: true, spoken: VOICE_ON() });
 }
@@ -1514,16 +1530,65 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // "Send an agent to…": the agents' corner hatches one instead of the thought cloud while the brief is written.
   const agentish = !intro && !news && wantsAgent(text);
   turnImage = image;
-  ui({ kind: 'agent', e: { type: 'start', ...(agentish ? { agentish: true } : {}) } });
   let hatching = agentish;
   const hatchOff = () => { if (hatching) { hatching = false; ui({ kind: 'agents', e: { type: 'hatch_off' } }); } };
-  // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
-  const voice = VOICE_ON() ? speech.start() : (speech.stop(), null);
-  turnVoice = voice;
-  if (voice && intro) guideVoices.add(voice.id);
-  const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
+  let startSent = false, voice = null, spoken = null;
   let stalled = false, watch = null, learnAfter = false, rated = false, learn = null;
   try {
+    // Fast native Gemini Live WebSocket path for tool-free voice turns (~0.5-1 s latency with free AI Studio key).
+    if (canUseFastLive({ text, image, news, intro, byVoice, config, ttsId: tts().id, voiceOn: VOICE_ON(), hasKey: hasVoiceKey('gemini'), routed, wantsAgentFn: wantsAgent, jobKindsFn: jobKinds })) {
+      const [liveKey] = await voiceKey('gemini').catch(() => [null]);
+      if (liveKey) {
+        ui({ kind: 'agent', e: { type: 'start' } });
+        startSent = true;
+        speech.stop();
+        const turn = nextTurn();
+        requestNo = turn;
+        const liveSpeechId = `gl${Date.now()}`;
+        let fastReply = '';
+        const res = await geminiLive.ask({
+          key: liveKey,
+          voice: geminiVoice(),
+          system: livePromptForFast(),
+          text,
+          signal: controller.signal,
+          onAudio: (pcm, rate) => ui({ kind: 'speech', id: liveSpeechId, rate: Math.round(rate * GEMINI_PITCH), pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') }),
+          onText: (delta) => { fastReply += delta; ui({ kind: 'agent', e: { type: 'text', text: delta } }); },
+        });
+        if (res.ok) {
+          ui({ kind: 'speech', id: liveSpeechId, end: true, ...(fastReply.length ? { chars: fastReply.length } : {}) });
+          lastReply = fastReply;
+          lastFailed = false;
+          if (session) {
+            session.messages.push({ role: 'user', content: text }, { role: 'assistant', content: fastReply || '(spoken reply)' });
+            session.lastActiveAt = Date.now();
+            saveSession(session);
+            agent = null;
+          }
+          const liveNext = live.on && !live.ending && byVoice;
+          const listen = !controller.signal.aborted && ((byVoice && autoListenOn() && listensAfter(lastReply, config.listenEvery)) || liveNext || (listenAfter && snoozeListenOn())) ? { turn, speech: liveSpeechId } : null;
+          if (live.on && byVoice) { live.turns++; if (live.ending) endLive('bye'); else if (controller.signal.aborted) endLive('stopped'); }
+          autoTurn = listen ? turn : null;
+          ui({ kind: 'agent', e: { type: 'done', speech: liveSpeechId, ...(listen ? { listen } : {}) } });
+          logLine('live_fast_done', { turn, model: res.model, firstAudioMs: res.firstAudioMs, totalMs: res.totalMs, chars: fastReply.length });
+          return;
+        }
+        if (res.aborted) {
+          speech.stop();
+          if (!quiet) lastFailed = true;
+          if (live.on && byVoice) endLive('stopped');
+          ui({ kind: 'agent', e: quiet ? { type: 'done' } : { type: 'error', message: 'Okay, stopping.' } });
+          return;
+        }
+        logLine('live_fast_fallback', { reason: res.error?.message });
+      }
+    }
+    if (!startSent) ui({ kind: 'agent', e: { type: 'start', ...(agentish ? { agentish: true } : {}) } });
+    // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
+    voice = VOICE_ON() ? speech.start() : (speech.stop(), null);
+    turnVoice = voice;
+    if (voice && intro) guideVoices.add(voice.id);
+    spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
     // The hold is for the pre-tool beat only: a short line before a tool call is dropped once the tool starts. It isn't
@@ -1880,6 +1945,7 @@ function setLook(l) {
   if (changed && session?.messages.length) { session.looks = lookSeen(session.looks, was); saveSession(session); }
   config.look = l; saveConfig();
   agentStale = true; // its name is in the prompt
+  geminiLive.reset();
   // Each look has its own voice with every service.
   if (tts().id === 'fish') speech.setVoice(lookVoice());
   else if (tts().id === 'gemini') speech.setVoice(geminiVoice());
@@ -1921,6 +1987,7 @@ async function setTts(id) {
   await voiceKeysLoaded;
   config.tts = id; saveConfig();
   agentStale = true; // with no key for it yet, replies are written for bubbles until there is one
+  geminiLive.reset();
   await useTts(id);
   menu(); if (onboarding) obState();
   if (TTS[id].local) {
@@ -1971,6 +2038,7 @@ function setFishVoice(raw) {
 function setGeminiVoice(v) {
   if (!GEMINI_VOICES.some((x) => x.id === v) || v === geminiVoice()) return;
   config.geminiVoices = { ...config.geminiVoices, [config.look]: v }; saveConfig(); // this look's
+  geminiLive.reset();
   if (tts().id === 'gemini') speech.setVoice(v);
   menu(); if (onboarding) obState();
   if (tts().id === 'gemini' && VOICE_ON()) speakLine('This is how I sound.');
@@ -1982,6 +2050,7 @@ async function removeVoiceKey(id = tts().id) {
   try { await secrets.delete(t.secret); } catch { return say(`I couldn't remove the key${MAC ? ' from your Keychain' : LINUX ? ' from your keyring' : ''}. Try again in a moment.`, 'concerned'); }
   if (config[`${id}KeySaved`]) { config[`${id}KeySaved`] = false; saveConfig(); }
   ttsKeys[id] = false;
+  if (id === 'gemini') geminiLive.reset();
   const used = t === tts();
   if (used) { speech.stop(); await useTts(id); } // Gemini falls back to the AI's Gemini key, if there is one
   else ttsKeys[id] = (await voiceKey(id).catch(() => [null, false]))[1];
@@ -2394,6 +2463,7 @@ function panelState() {
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishVoice: config.fishVoices?.[config.look] ?? null, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
     geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
+    liveFast: config.liveFast !== false,
     studio: tts().local ? studioState() : null,
     voice: VOICE_OK ? {
       on: !!config.voice, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, studioSpeak: config.studioSpeak === 'full' || config.studioSpeak === 'medium' ? config.studioSpeak : 'short', keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, autoListen: !!config.autoListen, liveVoice: !!config.liveVoice, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
@@ -2466,7 +2536,7 @@ function onVoice(m) {
   // ends with no words ends it (they went quiet, or pressed Esc).
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'wake') startLive('wake');
   if (m.type === 'voice_state' && m.state === 'idle' && live.on && live.waiting) setTimeout(() => { if (live.on && live.waiting && !live.heard && !busy) endLive('quiet'); }, 800);
-  if (m.type === 'voice_state' && m.state === 'listening') { interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); } // talking over it stops it
+  if (m.type === 'voice_state' && m.state === 'listening') { interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) { speech.prewarm(); prewarmGeminiLive(); } } // talking over it stops it
   else if (m.type === 'voice_state' && m.state === 'processing') frontSoon = { at: Date.now(), p: whereNow() };
   else if (m.type === 'voice' && m.text?.trim()) {
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
@@ -2557,7 +2627,7 @@ function onWriteTap() {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'stop') { endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); geminiLive.reset(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
@@ -2659,6 +2729,7 @@ async function onMenu(id, via) {
   else if (id.startsWith('geminimodel:') && GEMINI_CHOICES.some((c) => c.id === id.slice(12))) {
     config.geminiModel = id.slice(12); saveConfig(); if (tts().id === 'gemini') speech.setModel(config.geminiModel); menu();
   }
+  else if (id === 'livefast') { config.liveFast = config.liveFast === false; saveConfig(); if (!config.liveFast) geminiLive.reset(); menu(); }
   // Scheduled jobs, from the Abilities page's Routines tab. Remove is asked first in the panel's own words.
   else if (/^job:(run|pause|resume|remove):j[0-9a-f]+$/.test(id)) {
     const [, what, jid] = id.split(':');
