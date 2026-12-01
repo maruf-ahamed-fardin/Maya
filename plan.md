@@ -45,6 +45,12 @@
 - [x] **Step 19:** Full Release Build via GitHub Actions — CI #14/#15/#16 green on Windows, macOS and Linux; Release #12 built and uploaded `Maya_0.1.0_x64-setup.exe` (50.3 MB, installer smoke test passed), `Maya_0.1.0_amd64.AppImage`, `.deb` and `.rpm` to the `Maya v0.1.0` draft. macOS `.dmg` needs one more Release run on `main` (unsigned-notarization fix `255561b` landed after Release #12 started).
 - [x] **Step 20:** Installer Scripts (`get.ps1`, `get.sh`), GitHub Actions CI/Release Workflows (`.github/workflows/ci.yml`, `release.yml`, inline script check 2/2 OK) & Upstream Sync Guide (`docs/UPSTREAM_SYNC.md`)
 
+### Phase 7: Free 3-Level Voice Latency Optimization (Sub-Second Voice + Zero Quota Burn)
+- [x] **Level 1 (Defaults & Live Config):** Default model set to `gemini-3.1-flash-lite` with `efforts.default = 'off'`, `geminiModel = 'gemini-3.8-flash-lite-tts'`, female voice `Sulafat`, `liveVoice: true`, `liveFast: true`, and system default mic (`mic: ""`) in live settings (`docs/settings.gemini.example.json`, `sidekick.mjs`).
+- [x] **Level 2 (Voice Pipeline & Quota Protection):** Disabled Gemini background 34-beat synthesis (`warmDelay: -1` in `speaker.mjs`) while preserving cached `beatStore` loads; added Bangla danda (`।`) sentence streaming in `speech.mjs`; tightened silence/tail/wake timings in `voice-win/src/main.rs` (`PAUSE_ENDS = 0.85`, `TAIL = 0.15`, `READ_EVERY = 0.5`, `STALE_ENDS = 2.8`, `WAKE_PAUSE = 0.42`, `WAKE_COOLDOWN = 0.8`) and `voice/main.swift` (`pauseEnds = 0.85`, `wakePause = 0.8`, `tail = 0.15`).
+- [x] **Level 3 (Instant Gemini Live WebSocket Voice):** Added `geminilive.mjs` (`GeminiLiveClient` over `BidiGenerateContent`, `gemini-2.5-flash-native-audio-preview-12-2025` / `gemini-3.8-live` fallback, pre-warmed socket, binary/text frame decoding, odd-byte PCM alignment, conservative `needsDesktopTool` routing) wired into `sidekick.mjs` and `panel/panel.js` (`Instant voice (Gemini Live)` toggle) with `test/geminilive.test.mjs`.
+- [x] **Verification:** Full `npm test` (77+ test files), `./bundle.sh` (`dist/sidekick.mjs` & `dist/agentrun.mjs` syntax-checked), local Rust `wake.rs` + `logic.rs` tests, and `hands-win` `cargo check` all passed.
+
 ---
 
 ## Commit Log & Notes
