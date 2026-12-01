@@ -269,6 +269,18 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
   for (let i = 0; i < 3; i++) { made.at(-1).onError(new Error('Gemini is rate limiting')); await settle(); }
   assert.equal(made.length, 3, 'stopped after three'); assert.equal(many.ready, 0);
 }
+{ // Default Gemini config (warmDelay: -1) loads cached beats from beatStore without making remote beat requests.
+  made.length = 0;
+  const cached = Buffer.from([5, 6]).toString('base64');
+  const beatStore = { read: () => ({ rate: 24000, beats: { 'One sec.': cached } }), write: () => {} };
+  const sp = createSpeaker({ emit: () => {}, FishVoiceImpl: FakeVoice, account: async () => ({ ok: true, credit: 1 }),
+    providers: { gemini: { ...PROVIDERS.gemini, Voice: FakeVoice, account: async () => ({ ok: true, credit: null }) } },
+    beatPhrases: ['One sec.', 'On it.'], bundled: () => null, beatStore });
+  sp.setProvider('gemini'); sp.setVoice('Sulafat'); sp.setKey('g-key');
+  for (let i = 0; i < 6; i++) await tick();
+  assert.equal(made.length, 0, 'no background Gemini TTS beat requests made');
+  assert.equal(sp.ready, 1, 'cached beat loaded from beatStore');
+}
 console.log('speaker tests: passed');
 { // Voice cues aren't counted as spoken text.
   const { sp, out } = setup();

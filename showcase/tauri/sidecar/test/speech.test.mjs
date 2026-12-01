@@ -11,6 +11,9 @@ const said = (chunks, flushAt = []) => {
 
 // Sentences go out as soon as they end, even when the stream splits them oddly.
 assert.deepEqual(said(['It', "'s 36. That's", ' 15 percent of 240. Want', ' the tip too?']), ["It's 36.", "That's 15 percent of 240.", 'Want the tip too?']);
+// Bangla danda (।) splits sentences so Bangla replies stream sentence by sentence.
+assert.deepEqual(said(['হ্যালো, কেমন আছো। আমি মায়া।']), ['হ্যালো, কেমন আছো।', 'আমি মায়া।']);
+assert.deepEqual(said(['হ্যালো। ', '[warm] সব ঠিক আছে ।']), ['হ্যালো।', '[warm] সব ঠিক আছে।']);
 // A preamble before a tool call is spoken right away (flushed at the tool call), without waiting for more text.
 assert.deepEqual(said(['On it, checking the weather in Paris'], [0]), ['On it, checking the weather in Paris']);
 // Cards: the one-sentence answer is said; the points and sources are only shown.

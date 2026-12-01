@@ -26,7 +26,8 @@ import { GEMINI_DEFAULT_VOICE, GEMINI_MODEL, GEMINI_MODELS, GEMINI_PITCH, GEMINI
 // (Gemini has 30 voices to try out, and making 34 beats for each one passed over would waste the allowance).
 export const PROVIDERS = {
   fish: { id: 'fish', name: 'Fish Audio', Voice: FishVoice, account: fishAccount, models: FISH_MODELS, freeModel: FREE_MODEL, rate: RATE, defaultVoice: DEFAULT_VOICE },
-  gemini: { id: 'gemini', name: 'Gemini', Voice: GeminiVoice, account: geminiAccount, models: GEMINI_MODELS, pick: GEMINI_MODEL, freeModel: null, rate: GEMINI_RATE, play: Math.round(GEMINI_RATE * GEMINI_PITCH), defaultVoice: GEMINI_DEFAULT_VOICE, warmDelay: 15_000 },
+  // Gemini free tier allows ~3 TTS RPM: pre-generating 34 beats in the background burns quota on startup (-1 skips remote synthesis).
+  gemini: { id: 'gemini', name: 'Gemini', Voice: GeminiVoice, account: geminiAccount, models: GEMINI_MODELS, pick: GEMINI_MODEL, freeModel: null, rate: GEMINI_RATE, play: Math.round(GEMINI_RATE * GEMINI_PITCH), defaultVoice: GEMINI_DEFAULT_VOICE, warmDelay: -1 },
 };
 
 // Silence trimmed from both ends (a little kept), so a beat starts the moment it plays.
@@ -117,11 +118,12 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     const same = () => key === k && voice === vo && model === mo && P === p;
     const name = `${p.id}.${vo}.${mo}`.replace(/[^\w.-]/g, '_');
     const mine = warming = (async () => {
-      if (p.warmDelay) await new Promise((r) => { setTimeout(r, p.warmDelay).unref?.(); });
-      if (!same()) return;
       const kept = await Promise.resolve().then(() => beatStore?.read(name)).catch(() => null);
       if (!same()) return;
       for (const [phrase, pcm] of Object.entries(kept?.beats ?? {})) if (beatPhrases.includes(phrase) && typeof pcm === 'string' && !beats.has(phrase)) beats.set(phrase, [pcm]);
+      if (p.warmDelay < 0) return;
+      if (p.warmDelay) await new Promise((r) => { setTimeout(r, p.warmDelay).unref?.(); });
+      if (!same()) return;
       let made = 0, failed = 0;
       for (const phrase of beatPhrases) {
         if (!same() || failed >= 3) break;
