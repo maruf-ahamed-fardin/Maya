@@ -147,12 +147,12 @@ enum Phase {
 const TAP_LIMIT: f64 = 0.25;
 // A release must last this long to count, so one glitchy frame of key state can't end a session.
 const RELEASE_DEBOUNCE: f64 = 0.09;
-const PAUSE_ENDS: f64 = 1.5;
+const PAUSE_ENDS: f64 = 0.85;
 const MAX_SESSION: f64 = 60.0;
 // Keep the mic open a moment after release so a word said while letting go isn't clipped.
-const TAIL: f64 = 0.3;
+const TAIL: f64 = 0.15;
 const FINAL_TIMEOUT: f64 = 30.0;
-const READ_EVERY: f64 = 0.8;
+const READ_EVERY: f64 = 0.5;
 // Parakeet makes up words ("Thank you.") from silence, so a take is only read once the mic heard a voice:
 // about -49 dBFS, above room noise and below quiet speech.
 const SPEECH_LEVEL: f64 = 0.15;
@@ -161,15 +161,15 @@ const SPEECH_LEVEL: f64 = 0.15;
 const VOICE_ONSET: f64 = 0.15;
 // Hands-free, a take also ends once this much more sound came in without new words: steady noise or a voice in the
 // background can keep the level up, but it doesn't keep adding to what was said (#64).
-const STALE_ENDS: f64 = 4.0;
+const STALE_ENDS: f64 = 2.8;
 // Wake listening keeps this much sound while nobody talks, and starts what's said this far before the voice was heard.
 const WAKE_KEEP: f64 = 0.5;
 const WAKE_PREROLL: f64 = 0.3;
 // Something said is read once for the phrase: at its first pause, or this long after it started (the phrase has to
 // come first, so a longer read wouldn't find it anyway). Tuned snappy for "Maya ..." wake commands.
-const WAKE_PAUSE: f64 = 0.55;
+const WAKE_PAUSE: f64 = 0.42;
 const WAKE_LONGEST: f64 = 2.5;
-const WAKE_COOLDOWN: f64 = 1.2;
+const WAKE_COOLDOWN: f64 = 0.8;
 
 /// The room's steady noise on the level scale, so background noise (a fan, a TV, a busy room) doesn't count as talking
 /// and keep a hands-free take open (#64). It starts at the take's first reading, falls almost at once to a quieter
@@ -1088,16 +1088,16 @@ mod tests {
         v.on_text(v.take, "turn on the".into(), false);
         assert_eq!(v.heard_len, RATE as usize * 2);
         // More sound, but a re-read that only changes punctuation or case isn't new words.
-        v.read_len = RATE as usize * 5;
+        v.read_len = RATE as usize * 4;
         v.on_text(v.take, "Turn on the.".into(), false);
         assert_eq!(v.heard_len, RATE as usize * 2);
         v.voice_at = v.now();
         v.heard_at = v.now();
         v.tick();
-        assert_eq!(v.phase, Phase::HandsFree, "3 s without new words: still listening");
-        v.read_len = RATE as usize * 7;
+        assert_eq!(v.phase, Phase::HandsFree, "2 s without new words: still listening");
+        v.read_len = RATE as usize * 6;
         v.tick();
-        assert_eq!(v.phase, Phase::Finishing, "5 s of sound without new words ends it, noise or not");
+        assert_eq!(v.phase, Phase::Finishing, "4 s of sound without new words ends it, noise or not");
         let _ = std::fs::remove_file(wav);
     }
 

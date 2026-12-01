@@ -747,11 +747,11 @@ final class Voice {
     private static let tapLimit = 0.25
     // A release must last this long to count, so one glitchy frame of key state can't end a session.
     private static let releaseDebounce = 0.09
-    private static let pauseEnds = 1.5
+    private static let pauseEnds = 0.85
     private static let wordsEnd = 2.5 // hands-free: no new words for this long ends it, even with background sound
     private static let maxSession = 60.0
     private static let wakeRecycle = 30.0 // a fresh wake recogniser this often, so memory stays bounded
-    private static let wakePause = 1.2 // words stopped this long without the phrase: start fresh for the next thing said
+    private static let wakePause = 0.8 // words stopped this long without the phrase: start fresh for the next thing said
     private static let wakeCooldown = 2.0
 
     var engineName: String { useAnalyzer ? "speechanalyzer" : "sfspeech" }
@@ -903,7 +903,7 @@ final class Voice {
         if shown { emit(["type": "state", "state": "processing"]) }
         guard let r = rec, !failed else { stopAudio(); endedVia = "failed"; finalize(); return }
         // Keep the mic open a moment after release so a word said while letting go isn't clipped.
-        let tail = Timer(timeInterval: 0.3, repeats: false) { [weak self] _ in
+        let tail = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
             guard let self, self.phase == .finishing, self.rec === r else { return }
             self.stopAudio()
             r.end()

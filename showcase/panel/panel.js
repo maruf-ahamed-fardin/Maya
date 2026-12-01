@@ -853,6 +853,7 @@
             Object.fromEntries(state.geminiModels.map((c) => [c.id, `${GEMINI_WHY_LONG[c.id] ?? ''} ${geminiPrice(c)}`.trim()]))),
           el('p', { className: 'why', textContent: GEMINI_WHY[state.geminiModel] ?? '' }),
         ) : null,
+        tts === 'gemini' && hasKey ? toggle('Instant voice (Gemini Live)', 'Streams conversational replies in one step (~0.5–1 s) with your free Google AI Studio key. Computer and tool tasks still use full Maya.', state.liveFast !== false, () => act('livefast'), 'livefast') : null,
         tts === 'fish' && state.replies === 'voice' && state.fishModels?.length ? el('div', { className: 'reveal', 'data-anim': 'fish-model' },
           el('p', { className: 'sub', textContent: 'Voice model' }),
           picks('Voice model', state.fishModels.map((c) => [c.id, c.name]), state.fishModel, (x) => act(`fishmodel:${x}`), 'fishmodel',

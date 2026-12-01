@@ -3,7 +3,7 @@
 // - prose is spoken; list lines ("- ", "1. "), quotes ("> ", drafts), headings, tables, code blocks and the
 //   "Sources:" line are for the screen only (lists and drafts show on screen, never read out).
 // - markdown, links, URLs, emoji, file paths and long code are dropped from what's said.
-const SENTENCE_END = /[.!?…]+["'”’)\]]*(?=\s)/g;
+const SENTENCE_END = /[.!?…।]+["'”’)\]]*(?=\s)/g;
 const SCREEN_ONLY = /^\s*(?:[-*•+]\s|\d{1,2}[.)]\s|>|#{1,6}\s|\||sources?\s*:)/i;
 const LONG = 220; // speak a run-on sentence in pieces rather than wait for its end
 
@@ -74,7 +74,7 @@ const IS_CUE = new RegExp(`^\\[(?:${CUE_BODY})\\]$`, 'i');
 // only where cues go: lowercase, a few words, at the start of a sentence. Mid-sentence brackets (a draft's
 // "[landlord name]") stay text.
 const LOOSE = /^\[[a-z]+(?:[ ,-]+[a-z]+){0,3}\]$/;
-const SENTENCE_START = /(?:^|[.!?…]["'”’)]*)\s*$/;
+const SENTENCE_START = /(?:^|[.!?…।]["'”’)]*)\s*$/;
 // The body's emote tags set the tone of what follows when the model gave none.
 export const EMOTE_TONE = { hype: '[excited]', upset: '[frustrated]', motivate: '[encouraging]', wave: '[warm]', remind: '[serious]' };
 
@@ -139,7 +139,7 @@ export function speakable(text) {
     .replace(/[\s\S]+/, mathWords)
     .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}]/gu, '')
     .replace(/\(\s*\)|\[\s*\]/g, '')
-    .replace(/\s+([,.!?;:])/g, '$1')
+    .replace(/\s+([,.!?;:।])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
   return /[\p{L}\p{N}]/u.test(s.replace(CUE, '')) ? s : '';
