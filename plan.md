@@ -59,6 +59,11 @@
 - [x] **Overlay Pill, Tray Menu & Settings UI:** Added clickable floating `LIVE CALL` pill with voiceprint match/ignore badge (`host.js`), tray & Home `Live Call` toggle, `Tap Ctrl+Alt for Live Call`, Bluetooth HFP mic warning, and 8s `Enroll my voice` + strictness controls (`panel.js`, `sidekick.mjs`).
 - [x] **Verification:** All 78 sidecar test files (`npm test`), `esbuild` + `rebrand.mjs` bundle (`node --check`), and local Rust `wake.rs` + `logic.rs` tests passed.
 
+### Phase 9: Sub-Second Live Call Latency, Screen Vision/Tasks & `Ctrl+Shift+D` Close Shortcut
+- [x] **Gemini Live Zero-Thinking & Tighter VAD (`geminilive.mjs`):** Added `liveThinkingConfig(model)` (`thinkingBudget: 0` on Gemini 2.5 Live / `thinkingLevel: 'MINIMAL'` on 3.x) with automatic safe retry fallback if rejected, and tightened Live Call VAD to `prefixPaddingMs: 80`, `silenceDurationMs: 300`.
+- [x] **Live Call Screen Vision & Desktop Task Handoff (`geminilive.mjs`, `sidekick.mjs`, `tools.mjs`):** Updated `liveSystemPrompt(includeTools: true)` and `DESKTOP_TASK_TOOL` so Live Call always invokes `run_desktop_task` for screen vision/tasks without interrupting Live Call audio; added Bangla/Banglish screen/task routing keywords; added Windows app display-name resolution (`resolveWinApp` in `tools.mjs`, fixing `"Google Chrome"` → `chrome`, `"VS Code"` → `code`, etc.).
+- [x] **Dedicated Global `Ctrl+Shift+D` Live Call Close & No-Thrash Voice Helper (`voice.rs`, `main.rs`, `voice-win/src/main.rs`, `voice/main.swift`, `sidekick.mjs`, `host.js`, `panel.js`):** Registered global `Ctrl+Shift+D` (`call_close`) while Live Call is active; fixed `Ctrl+Alt` 2nd-tap double-toggle in both helpers and sidecar; skipped premature mic open in `arm()` under `call_toggle_mode` to prevent WASAPI/Bluetooth HFP thrashing on taps and shortcuts.
+
 ---
 
 ## Commit Log & Notes
