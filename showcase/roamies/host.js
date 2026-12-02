@@ -32,18 +32,57 @@
   // Linux ("x11" or "wayland", set by the shell): clicks are let through by region instead (below).
   const LINUX = !!window.ROAMIE_LINUX;
   const setHot = (h) => { if (!LINUX && h !== hot) { hot = h; invoke('set_hot', { hot: h }).catch(() => { hot = null; }); } };
+  // Floating clickable Live Call pill: lets the user see active call / voiceprint status and click to end.
+  let liveCallOn = false, callPill = null;
+  const pillHot = (x, y) => {
+    if (!callPill || callPill.hidden) return false;
+    const r = callPill.getBoundingClientRect();
+    return x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6;
+  };
+  const ensureCallPill = () => {
+    if (callPill) return callPill;
+    callPill = document.createElement('button');
+    callPill.id = 'maya-call-pill';
+    callPill.type = 'button';
+    callPill.hidden = true;
+    Object.assign(callPill.style, {
+      position: 'fixed', top: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: '9999',
+      display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '7px 14px', borderRadius: '999px',
+      border: '1px solid rgba(94, 240, 212, 0.55)', background: 'rgba(8, 22, 26, 0.88)', color: '#e6fffb',
+      fontFamily: '"Martian Mono", monospace', fontSize: '12px', fontWeight: '600', letterSpacing: '0.02em',
+      boxShadow: '0 6px 24px rgba(0, 0, 0, 0.35), 0 0 18px rgba(45, 212, 191, 0.28)', cursor: 'pointer',
+      backdropFilter: 'blur(10px)', userSelect: 'none',
+    });
+    callPill.addEventListener('click', () => send({ type: 'menu', id: 'call_toggle' }));
+    if (document.body) document.body.appendChild(callPill);
+    else document.addEventListener('DOMContentLoaded', () => document.body.appendChild(callPill));
+    return callPill;
+  };
+  const setCallPill = (m) => {
+    liveCallOn = !!m.on;
+    const p = ensureCallPill();
+    p.hidden = !liveCallOn;
+    if (!liveCallOn) return;
+    const tag = m.status === 'connecting' ? 'CONNECTING…'
+      : m.status === 'blocked' ? 'OTHER VOICE IGNORED'
+      : m.status === 'matched' ? 'LIVE · YOU ✓'
+      : m.voiceprint ? 'LIVE · VOICE LOCK'
+      : 'LIVE CALL';
+    p.textContent = `● ${tag}  ·  End (Ctrl+Alt)`;
+    p.style.borderColor = m.status === 'blocked' ? 'rgba(251, 146, 60, 0.7)' : 'rgba(94, 240, 212, 0.65)';
+  };
   window.__roamiePtr = (x, y, t) => {
     if (!window.Roamie?.ptr) return;
     cursor = [x, y];
     Roamie.ink?.ptr(x, y);
     Roamie.askBar?.ptr(x, y);
-    const h = Roamie.ptr(x, y, t);
+    const h = Roamie.ptr(x, y, t) || pillHot(x, y);
     setHot(h && !handsBusy && !Roamie.game);
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
   // grows into place there while a reply is spoken): look again a few times a second, or a click on it goes to the
   // app below until the mouse moves. Linux sends its click areas on a timer of its own (below).
-  if (!LINUX) setInterval(() => { if (cursor && window.Roamie?.ptr) setHot(Roamie.ptr(cursor[0], cursor[1]) && !handsBusy && !Roamie.game); }, 120);
+  if (!LINUX) setInterval(() => { if (cursor && window.Roamie?.ptr) setHot((Roamie.ptr(cursor[0], cursor[1]) || pillHot(cursor[0], cursor[1])) && !handsBusy && !Roamie.game); }, 120);
   // macOS: a fullscreen game is in front (fullscreen.rs). It holds the cursor, so every click is its own and the
   // Sidekick stops following the cursor (agent.js).
   window.__roamieGame = (on) => { if (!window.Roamie) return; Roamie.game = !!on; if (on) setHot(false); };
@@ -73,6 +112,7 @@
       for (const r of Roamie.homeRects?.() ?? []) grown(r);
       const capsule = Roamie.notchTakes?.() ? Roamie.notchRect?.() : null;
       if (capsule) grown(capsule);
+      if (callPill && !callPill.hidden) { const r = callPill.getBoundingClientRect(); grown([r.left, r.top, r.width, r.height]); }
       // Sampled a little past the canvas: hit areas can reach beyond what's drawn.
       const box = Roamie.hitBox();
       if (box) rects.push(...Roamie.hitRects(Roamie.hitTest, [box[0] - 48, box[1] - 48, box[2] + 96, box[3] + 96]));
@@ -610,6 +650,14 @@
     // A live conversation started or ended (sidecar live.mjs): replies are heard, not captioned (agent.js), meanwhile.
     // liveSpoken: replies are said out loud, so their bubbles can go (with replies as text only, they stay).
     else if (m.kind === 'live') { Roamie.live = !!m.on; Roamie.liveSpoken = !!m.on && !!m.spoken; Roamie.sfx?.play(m.on ? 'listen' : 'tick'); }
+    else if (m.kind === 'live_call') {
+      const changed = liveCallOn !== !!m.on;
+      setCallPill(m);
+      if (changed) {
+        Roamie.sfx?.play(m.on ? 'listen' : 'tick');
+        if (m.on) { Roamie.voiceOut?.warm(); getAgent()?.show({ summoned: true }); }
+      }
+    }
     else if (m.kind === 'front_window') Roamie.sidebar?.front(m);
   };
 
@@ -620,12 +668,13 @@
   // way out once the Roamie has gone). Cards left on screen have their own close button and don't hold Esc. The
   // reminders card does while it shows (it goes by itself in a few seconds).
   // A voice turn counts too: on macOS the sidekick steps away while the mic is on and until the answer shows.
-  const up = () => !!(getAgent()?.visible || responding || Roamie.notch?.active || ask || Roamie.panel?.isOpen || Roamie.ink?.playing || Roamie.ink?.loose || Roamie.ink?.reminding || hearing || waveTurn || Roamie.voiceOut?.playing());
+  const up = () => !!(getAgent()?.visible || responding || liveCallOn || Roamie.notch?.active || ask || Roamie.panel?.isOpen || Roamie.ink?.playing || Roamie.ink?.loose || Roamie.ink?.reminding || hearing || waveTurn || Roamie.voiceOut?.playing());
   function onEsc() {
     dropAutoListen();
     const a = getAgent();
     if (!a || !up()) return;
     if (ask) { finishAsk(null); return; }
+    if (liveCallOn) { send({ type: 'menu', id: 'call_toggle' }); return; }
     if (hearing) { hearing = false; send({ type: 'listen_cancel' }); return; }
     if (responding || Roamie.voiceOut?.playing()) { send({ type: 'menu', id: 'stop', via: 'esc' }); Roamie.voiceOut?.stop(); return; }
     // A drawing on screen: Esc takes it all away (and the sidecar forgets its parts).
