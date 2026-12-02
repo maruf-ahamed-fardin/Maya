@@ -10,6 +10,7 @@ import {
   buildLiveSetup,
   canUseFastLive,
   liveSystemPrompt,
+  liveThinkingConfig,
   needsDesktopTool,
 } from '../geminilive.mjs';
 
@@ -22,11 +23,17 @@ const b64 = (bytes) => Buffer.from(bytes).toString('base64');
   assert.equal(s.setup.model, 'models/gemini-2.5-flash-native-audio-preview-12-2025');
   assert.deepEqual(s.setup.generationConfig.responseModalities, ['AUDIO']);
   assert.equal(s.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Sulafat');
+  assert.deepEqual(s.setup.generationConfig.thinkingConfig, { thinkingBudget: 0 });
   assert.deepEqual(s.setup.outputAudioTranscription, {});
   assert.deepEqual(s.setup.systemInstruction, { parts: [{ text: 'Be concise.' }] });
   const s2 = buildLiveSetup({ model: 'models/gemini-3.8-live', voice: 'Aoede' });
   assert.equal(s2.setup.model, 'models/gemini-3.8-live');
+  assert.deepEqual(s2.setup.generationConfig.thinkingConfig, { thinkingLevel: 'MINIMAL' });
   assert.equal('systemInstruction' in s2.setup, false);
+  const s3 = buildLiveSetup({ model: 'gemini-2.5-flash-native-audio-preview-12-2025', disableThinking: false });
+  assert.equal('thinkingConfig' in s3.setup.generationConfig, false);
+  assert.deepEqual(liveThinkingConfig('gemini-2.5-flash-native-audio-preview-12-2025'), { thinkingBudget: 0 });
+  assert.deepEqual(liveThinkingConfig('gemini-3.8-live'), { thinkingLevel: 'MINIMAL' });
 }
 
 // 2. Desktop tool router: pure conversation stays on fast path; desktop/web/memory/Bangla tool asks route to Agent.
@@ -42,8 +49,10 @@ for (const msg of [
   'Take a screenshot of my window',
   'Run npm test in terminal',
   'Chrome kholo',
+  'Amar screen e ki ache dekho',
   'আমাকে একটা রিমাইন্ডার দাও',
   'ইউটিউব খোলো',
+  'আমার স্ক্রিন দেখো',
 ]) {
   assert.equal(needsDesktopTool(msg), true, `needs tool: ${msg}`);
 }
@@ -71,13 +80,18 @@ for (const msg of [
   assert.equal(canUseFastLive({ ...base, jobKindsFn: () => ['code'] }), false, 'heavy job requests need Agent');
 }
 
-// 4. liveSystemPrompt builds concise spoken prompt and appends goodbye hint on ending.
+// 4. liveSystemPrompt builds concise spoken prompt, appends goodbye hint on ending, and instructs Live Call to use run_desktop_task for vision/tasks.
 {
   const p = liveSystemPrompt({ name: 'Maya', style: 'warm', userName: 'Fardin', live: { on: true, ending: true }, facts: ['Likes tea', 'Studies CSE'] });
   assert.match(p, /You are Maya/);
   assert.match(p, /Fardin/);
   assert.match(p, /Likes tea; Studies CSE/);
   assert.match(p, /warm goodbye only/);
+  assert.doesNotMatch(p, /run_desktop_task/);
+  const pCall = liveSystemPrompt({ name: 'Maya', userName: 'Fardin', includeTools: true });
+  assert.match(pCall, /CAN see the user screen/);
+  assert.match(pCall, /run_desktop_task/);
+  assert.match(DESKTOP_TASK_TOOL.functionDeclarations[0].description, /screenshot|screen/i);
 }
 
 // Fake WebSocket harness for GeminiLiveClient tests.
@@ -233,10 +247,12 @@ function makeHarness() {
 // 8. Audio-to-Audio GeminiLiveCall: VAD + barge-in + realtimeInput + transcriptions + desktop tool bridge + fallback.
 {
   const setup = buildLiveCallSetup({ model: 'gemini-2.5-flash-native-audio-preview-12-2025', voice: 'Sulafat', systemInstruction: 'Natural.' });
+  assert.deepEqual(setup.setup.generationConfig.thinkingConfig, { thinkingBudget: 0 });
   assert.deepEqual(setup.setup.inputAudioTranscription, {});
   assert.deepEqual(setup.setup.outputAudioTranscription, {});
   assert.equal(setup.setup.realtimeInputConfig.activityHandling, 'START_OF_ACTIVITY_INTERRUPTS');
-  assert.equal(setup.setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 450);
+  assert.equal(setup.setup.realtimeInputConfig.automaticActivityDetection.prefixPaddingMs, 80);
+  assert.equal(setup.setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 300);
   assert.deepEqual(setup.setup.tools, [DESKTOP_TASK_TOOL]);
 
   const { FakeWS, sockets } = makeHarness();
@@ -308,6 +324,26 @@ function makeHarness() {
   call.stop();
   assert.equal(call.active, false);
   assert.equal(sockets[1].closed, true);
+}
+
+// 9. Automatic thinkingConfig fallback if a Live model rejects thinkingConfig during setup.
+{
+  const { FakeWS, sockets } = makeHarness();
+  const call = new GeminiLiveCall({ WebSocketImpl: FakeWS, models: ['gemini-2.5-flash-native-audio-preview-12-2025'] });
+  const p = call.start({ key: 'AIza-test', voice: 'Sulafat' });
+  await tick();
+  assert.equal(sockets.length, 1);
+  sockets[0].serverOpen();
+  assert.deepEqual(sockets[0].sent[0].setup.generationConfig.thinkingConfig, { thinkingBudget: 0 });
+  sockets[0].serverJson({ error: { message: 'Unknown name "thinkingConfig" in generationConfig' } });
+  await tick();
+  assert.equal(sockets.length, 2, 'retries same model without thinkingConfig');
+  sockets[1].serverOpen();
+  assert.equal('thinkingConfig' in sockets[1].sent[0].setup.generationConfig, false);
+  sockets[1].serverJson({ setupComplete: {} });
+  const r = await p;
+  assert.equal(r.ok, true);
+  call.stop();
 }
 
 console.log('geminilive tests: passed');

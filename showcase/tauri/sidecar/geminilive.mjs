@@ -9,7 +9,16 @@ export const GEMINI_LIVE_WS = 'wss://generativelanguage.googleapis.com/ws/google
 export const GEMINI_LIVE_MODELS = ['gemini-2.5-flash-native-audio-preview-12-2025', 'gemini-3.8-live'];
 export const GEMINI_LIVE_RATE = 24000;
 
-export function buildLiveSetup({ model, voice = GEMINI_DEFAULT_VOICE, systemInstruction = '' }) {
+/** Disable default internal thinking on Gemini Live models so spoken turns stream with lowest TTFT. */
+export function liveThinkingConfig(model) {
+  const id = String(model ?? '').replace(/^models\//, '');
+  if (/^gemini-(?:[3-9]|[1-9]\d)(?:\.|-|$)/.test(id)) return { thinkingLevel: 'MINIMAL' };
+  return { thinkingBudget: 0 };
+}
+
+const isThinkingReject = (err) => /thinking|unknown name|invalid argument|unsupported|closed before setup/i.test(String(err?.message ?? ''));
+
+export function buildLiveSetup({ model, voice = GEMINI_DEFAULT_VOICE, systemInstruction = '', disableThinking = true }) {
   const fullModel = String(model).startsWith('models/') ? String(model) : `models/${model}`;
   return {
     setup: {
@@ -21,6 +30,7 @@ export function buildLiveSetup({ model, voice = GEMINI_DEFAULT_VOICE, systemInst
             prebuiltVoiceConfig: { voiceName: voice || GEMINI_DEFAULT_VOICE },
           },
         },
+        ...(disableThinking ? { thinkingConfig: liveThinkingConfig(model) } : {}),
       },
       outputAudioTranscription: {},
       ...(systemInstruction ? { systemInstruction: { parts: [{ text: systemInstruction }] } } : {}),
@@ -29,8 +39,8 @@ export function buildLiveSetup({ model, voice = GEMINI_DEFAULT_VOICE, systemInst
 }
 
 // ASCII keywords use word boundaries; Bengali script keywords cannot rely on JS \b.
-const ASCII_TOOL_RE = /\b(?:open|launch|close|quit|click|type|scroll|screenshot|screen|window|tab|files?|folders?|directory|directories|desktop|downloads|notes?|second brain|remind|reminders?|alarm|timer|calendar|schedule|routine|e?mails?|weather|news|prices?|scores?|search|google|look up|browse|website|url|draw|diagram|charts?|graphs?|map|quiz|test me|remember|forget|memory|skills?|connections?|mcp|focus|distractions?|volume|mute|copy|paste|clipboard|code|script|terminal|command|run|execute|git|npm|python|switch to|what time|what date|today'?s date|khulo|kholo|bondho|lekho|likho|khuje|mone rakho)\b|https?:\/\/|change your (?:look|voice|model)/i;
-const BANGLA_TOOL_RE = /(?:ভুলে যাও|খোলো|বন্ধ করো|রিমাইন্ডার|সার্চ|সময় কত|কয়টা বাজে|তারিখ কত)/;
+const ASCII_TOOL_RE = /\b(?:open|launch|close|quit|click|type|scroll|screenshot|screen|window|tab|files?|folders?|directory|directories|desktop|downloads|notes?|second brain|remind|reminders?|alarm|timer|calendar|schedule|routine|e?mails?|weather|news|prices?|scores?|search|google|look up|browse|website|url|draw|diagram|charts?|graphs?|map|quiz|test me|remember|forget|memory|skills?|connections?|mcp|focus|distractions?|volume|mute|copy|paste|clipboard|code|script|terminal|command|run|execute|git|npm|python|switch to|what time|what date|today'?s date|khulo|kholo|bondho|lekho|likho|khuje|mone rakho|dekho|dekhte|koro|kore|chalu|kaj)\b|https?:\/\/|change your (?:look|voice|model)/i;
+const BANGLA_TOOL_RE = /(?:ভুলে যাও|খোলো|বন্ধ করো|রিমাইন্ডার|সার্চ|সময় কত|কয়টা বাজে|তারিখ কত|স্ক্রিন|দেখো|দেখতে|করো|চালু|কাজ)/;
 
 /** True when the request likely needs Maya's desktop, web, memory, drawing, file, or settings tools. */
 export function needsDesktopTool(text) {
@@ -63,7 +73,7 @@ export function canUseFastLive({
 }
 
 /** Concise spoken companion system prompt for Gemini Live API sessions. */
-export function liveSystemPrompt({ name = 'Maya', style = '', userName = '', live = null, facts = [] } = {}) {
+export function liveSystemPrompt({ name = 'Maya', style = '', userName = '', live = null, facts = [], includeTools = false } = {}) {
   const lines = [
     `You are ${name}, a desktop AI companion speaking out loud in real-time voice.`,
     style ? `Personality: ${style}` : '',
@@ -71,6 +81,9 @@ export function liveSystemPrompt({ name = 'Maya', style = '', userName = '', liv
     'Reply naturally like a smart, warm human friend in 1 to 2 concise spoken sentences unless they explicitly ask for more detail.',
     'Match the user language naturally (Bangla, Banglish, or English).',
     'Never output markdown, bullet lists, asterisks, URLs, file paths, or bracketed stage directions.',
+    includeTools
+      ? 'You CAN see the user screen, inspect open windows, click or type in apps, open websites or apps, edit files, run commands, search the web, manage reminders, and draw on screen by calling the run_desktop_task tool. Whenever the user asks what is on their screen, asks you to look at something, or commands you to do any computer task, NEVER say you cannot see the screen or cannot perform tasks — IMMEDIATELY call run_desktop_task with their exact request, then briefly tell them what you saw or did.'
+      : '',
   ].filter(Boolean);
   const topFacts = (Array.isArray(facts) ? facts : []).filter(Boolean).slice(-6);
   if (topFacts.length) lines.push(`Context you remember about the user: ${topFacts.join('; ')}.`);
@@ -109,6 +122,7 @@ export class GeminiLiveClient {
   } = {}) {
     Object.assign(this, { WebSocketImpl, models, openTimeout, firstAudioTimeout, turnTimeout, idleMs, log });
     this.preferredModelIndex = 0;
+    this.thinkingOff = new Map(); // model -> false if server rejected thinkingConfig in setup
     this.conn = null; // { ws, key, voice, system, model, modelIndex, ready, setupPromise, idleTimer, active }
   }
 
@@ -150,6 +164,21 @@ export class GeminiLiveClient {
   async _connect({ key, voice, system, modelIndex }) {
     const model = this.models[modelIndex];
     if (!model) throw new Error('No Gemini Live model available');
+    const wantNoThink = this.thinkingOff.get(model) !== false;
+    try {
+      return await this._connectOnce({ key, voice, system, modelIndex, disableThinking: wantNoThink });
+    } catch (err) {
+      if (!wantNoThink || !isThinkingReject(err)) throw err;
+      this.log('live_fast_thinking_fallback', { model, message: err.message });
+      const conn = await this._connectOnce({ key, voice, system, modelIndex, disableThinking: false });
+      this.thinkingOff.set(model, false);
+      return conn;
+    }
+  }
+
+  async _connectOnce({ key, voice, system, modelIndex, disableThinking = true }) {
+    const model = this.models[modelIndex];
+    if (!model) throw new Error('No Gemini Live model available');
     if (this.conn) this._closeConn(this.conn);
 
     const url = `${GEMINI_LIVE_WS}?key=${encodeURIComponent(key)}`;
@@ -178,7 +207,7 @@ export class GeminiLiveClient {
       ws.onopen = () => {
         if (settled || this.conn !== conn) return;
         try {
-          ws.send(JSON.stringify(buildLiveSetup({ model, voice, systemInstruction: system })));
+          ws.send(JSON.stringify(buildLiveSetup({ model, voice, systemInstruction: system, disableThinking })));
         } catch (err) {
           failSetup(err);
         }
@@ -393,11 +422,11 @@ export const DESKTOP_TASK_TOOL = {
   functionDeclarations: [
     {
       name: 'run_desktop_task',
-      description: 'Execute a computer action, app launch, file read/write, reminder, calendar/notes task, web search, or drawing on the user PC via Maya Agent.',
+      description: 'See and read the user screen (take a screenshot or inspect open windows), click or type inside apps, open apps/websites/files, read/write files, run terminal commands, search the web, manage reminders/memory, or draw on screen via Maya Agent. ALWAYS call this when the user asks what is on their screen or commands any computer task.',
       parameters: {
         type: 'OBJECT',
         properties: {
-          request: { type: 'STRING', description: 'Exact user task or question to execute with desktop/web tools' },
+          request: { type: 'STRING', description: 'Exact user question about their screen or computer task to execute with desktop/vision/web tools' },
         },
         required: ['request'],
       },
@@ -406,7 +435,7 @@ export const DESKTOP_TASK_TOOL = {
 };
 
 /** Setup payload for true bidirectional Audio-to-Audio Gemini Live Call sessions. */
-export function buildLiveCallSetup({ model, voice = GEMINI_DEFAULT_VOICE, systemInstruction = '', includeTools = true } = {}) {
+export function buildLiveCallSetup({ model, voice = GEMINI_DEFAULT_VOICE, systemInstruction = '', includeTools = true, disableThinking = true } = {}) {
   const fullModel = String(model).startsWith('models/') ? String(model) : `models/${model}`;
   return {
     setup: {
@@ -418,6 +447,7 @@ export function buildLiveCallSetup({ model, voice = GEMINI_DEFAULT_VOICE, system
             prebuiltVoiceConfig: { voiceName: voice || GEMINI_DEFAULT_VOICE },
           },
         },
+        ...(disableThinking ? { thinkingConfig: liveThinkingConfig(model) } : {}),
       },
       inputAudioTranscription: {},
       outputAudioTranscription: {},
@@ -426,8 +456,8 @@ export function buildLiveCallSetup({ model, voice = GEMINI_DEFAULT_VOICE, system
           disabled: false,
           startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
           endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
-          prefixPaddingMs: 120,
-          silenceDurationMs: 450,
+          prefixPaddingMs: 80,
+          silenceDurationMs: 300,
         },
         activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
       },
@@ -452,6 +482,7 @@ export class GeminiLiveCall {
     this._timer = null;
     this._pendingAudio = [];
     this.preferredModelIndex = 0;
+    this.thinkingOff = new Map();
   }
 
   get active() { return this._active; }
@@ -488,10 +519,19 @@ export class GeminiLiveCall {
       if (!this._active) return { ok: false, aborted: true };
       const idx = indices[attempt];
       const model = this.models[idx];
-      const ok = await this._connectOne({
-        key, model, modelIndex: idx, voice, system, includeTools,
+      const wantNoThink = this.thinkingOff.get(model) !== false;
+      let ok = await this._connectOne({
+        key, model, modelIndex: idx, voice, system, includeTools, disableThinking: wantNoThink,
         onReady, onAudio, onInputText, onOutputText, onInterrupted, onTurnComplete, onToolCall, onError, onClose,
       });
+      if (!ok.ok && this._active && wantNoThink && isThinkingReject(ok.error)) {
+        this.log('live_call_thinking_fallback', { model, message: ok.error?.message });
+        ok = await this._connectOne({
+          key, model, modelIndex: idx, voice, system, includeTools, disableThinking: false,
+          onReady, onAudio, onInputText, onOutputText, onInterrupted, onTurnComplete, onToolCall, onError, onClose,
+        });
+        if (ok.ok) this.thinkingOff.set(model, false);
+      }
       if (ok.ok) return ok;
       if (!this._active) return { ok: false, aborted: true };
       this.log('live_call_connect_error', { model, message: ok.error?.message });
@@ -507,7 +547,7 @@ export class GeminiLiveCall {
 
   _connectOne(opts) {
     const {
-      key, model, modelIndex, voice, system, includeTools,
+      key, model, modelIndex, voice, system, includeTools, disableThinking = true,
       onReady, onAudio, onInputText, onOutputText, onInterrupted, onTurnComplete, onToolCall, onError, onClose,
     } = opts;
     return new Promise((resolve) => {
@@ -540,7 +580,7 @@ export class GeminiLiveCall {
       ws.onopen = () => {
         if (settled || this.ws !== ws) return;
         try {
-          ws.send(JSON.stringify(buildLiveCallSetup({ model, voice, systemInstruction: system, includeTools })));
+          ws.send(JSON.stringify(buildLiveCallSetup({ model, voice, systemInstruction: system, includeTools, disableThinking })));
         } catch (err) {
           failBeforeReady(err);
         }
