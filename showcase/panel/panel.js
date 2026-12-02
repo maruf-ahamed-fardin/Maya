@@ -364,6 +364,8 @@
           // askKeys: the type-to-ask shortcut (a tap of two modifier keys), so it can be learnt from the button.
           btn('Ask', () => act('ask', true), { kind: u.available ? 'ghost' : 'primary', k: 'ask', disabled: state.busy,
             aria: state.askKeys ? `Ask ${state.name}, or tap ${state.askKeys} anywhere` : `Ask ${state.name}`, title: state.askKeys ? `Or tap ${state.askKeys} anywhere` : null }),
+          state.voice?.on ? btn(state.callOn ? 'End Live Call' : 'Live Call', () => act('call_toggle'), { kind: state.callOn ? 'danger' : 'ghost', k: 'call_toggle',
+            title: state.voice?.keys ? `Tap ${state.voice.keys} once to start, tap again to end` : 'Real-time hands-free voice call' }) : null,
           btn('Show list', () => act('list', true), { k: 'list' }),
           state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
           state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
@@ -889,13 +891,38 @@
   function micPicker(v) {
     if (!v.mics?.length) return null;
     const gone = v.mic && !v.mics.some((m) => m.id === v.mic);
+    const btMic = /headset|hands-free|bluetooth/i.test(v.mic || '');
     return el('div', { className: 'reveal', 'data-anim': 'mic' },
       el('p', { className: 'sub', textContent: 'Microphone' }),
       el('span', { className: 'px field select' },
         el('select', { 'aria-label': 'Microphone', 'data-k': 'mic', on: { change: (e) => act(`mic:${e.target.value}`) } },
           el('option', { value: '', textContent: v.micAuto ? `Automatic (${v.micAuto})` : 'Automatic', selected: !v.mic }),
           v.mics.map((m) => el('option', { value: m.id, textContent: m.name, selected: m.id === v.mic })),
-          gone ? el('option', { value: v.mic, textContent: 'Picked mic (unplugged, using automatic)', selected: true }) : null)));
+          gone ? el('option', { value: v.mic, textContent: 'Picked mic (unplugged, using automatic)', selected: true }) : null)),
+      btMic ? el('p', { className: 'why wrap late', textContent: 'Bluetooth headset mics drop earbuds into robotic 8 kHz call audio and add 1–3 s delay. Pick Automatic (laptop mic) for crisp stereo voice.' }) : null);
+  }
+  function voiceprintRows() {
+    const vp = state.voiceprint ?? {};
+    const status = vp.enrolling
+      ? `Listening… speak naturally (${vp.secsLeft} s left)`
+      : vp.enrolled
+        ? `Voiceprint enrolled${vp.consistency ? ` · ${Math.round(vp.consistency * 100)}% match stability` : ''} · ~3 ms local check`
+        : 'Not enrolled yet — record 8 s of your voice once so Maya ignores other people in Live Call.';
+    return [
+      toggle('Only my voice (Voiceprint lock)', 'Verifies your voice during the first 0.6 s while you speak (~0 ms extra delay) and ignores unrecognized voices in Live Call.', !!vp.on, () => act('voiceprint'), 'voiceprint'),
+      el('div', { className: 'setting' },
+        el('span', {}, 'Voiceprint profile', el('small', { className: 'wrap', textContent: status })),
+        el('span', { className: 'row-btns' },
+          link(vp.enrolling ? 'Cancel' : vp.enrolled ? 'Re-enroll (8 s)' : 'Enroll my voice (8 s)', () => act('vp_enroll'), { k: 'vp_enroll' }),
+          vp.enrolled && !vp.enrolling ? armed('Clear', 'Confirm', 'vp-clear', 'vp_clear', 'Delete your saved voiceprint') : null)),
+      vp.enrolled ? el('div', { className: 'reveal', 'data-anim': 'vp-strict' },
+        el('p', { className: 'sub', textContent: 'Voice match strictness' }),
+        picks('Voice match strictness', [['relaxed', 'Relaxed'], ['balanced', 'Balanced'], ['strict', 'Strict']], vp.strictness || 'balanced', (x) => act(`vp_strict:${x}`), 'vp_strict', {
+          relaxed: 'More forgiving in noisy rooms or with soft speech.',
+          balanced: 'Best balance between accepting your voice and blocking others.',
+          strict: 'Tightest voiceprint check; best when people talk right beside you.',
+        })) : null,
+    ];
   }
   // The language I listen for (macOS). 'auto' follows the Mac's own languages; a locale id names one. langOnline: true when
   // Apple's servers recognise it (the audio leaves this Mac); null when unknown, which is what Arabic and Hebrew do today.
@@ -931,7 +958,9 @@
           ? (v.download.status === 'downloading' ? `Downloading the voice model… ${v.download.pct}%` : v.download.status === 'error' ? 'The download failed' : `Needs a ${v.download.size} download`)
           : v.keys ? `Hold ${v.keys} to talk` : 'Press your talk shortcut to talk', v.on, () => act('voice'), 'voice'),
         v.download && v.download.status !== 'downloading' ? el('div', { className: 'links' }, link(v.download.status === 'error' ? 'Retry the download' : `Download (${v.download.size})`, () => act('voicedl'), { k: 'voicedl' })) : null,
+        toggle('Tap Ctrl+Alt for Live Call', v.keys ? `Tap ${v.keys} once to start a continuous zero-delay voice call; tap again to stop (no holding). Hold ${v.keys} to circle on screen.` : 'Start or stop a continuous real-time voice call with one tap.', state.callToggle !== false, () => act('calltoggle'), 'calltoggle'),
         micPicker(v),
+        ...voiceprintRows(),
         v.mac ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,
         v.mac && v.on ? speakPicker(v) : null)
       : group(null, 'When the mic opens without a key.', null,

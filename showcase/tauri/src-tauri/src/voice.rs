@@ -316,6 +316,9 @@ fn handle_voice(app: &AppHandle, msg: Value) {
             m["type"] = json!("voice_mics");
             to_sidecar(app, &m);
         }
+        Some("call_toggle") => to_sidecar(app, &json!({ "type": "call_toggle" })),
+        Some("call_state") => to_sidecar(app, &json!({ "type": "call_state", "on": msg.get("on") })),
+        Some("call_pcm") => to_sidecar(app, &json!({ "type": "call_pcm", "pcm": msg.get("pcm"), "rms": msg.get("rms") })),
         _ => {}
     }
 }

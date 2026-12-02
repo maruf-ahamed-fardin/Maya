@@ -17,11 +17,10 @@ export const GEMINI_CHOICES = [
   { id: 'gemini-3.8-flash-tts', name: 'Flash', per10s: 0.00225 },
 ];
 export const GEMINI_RATE = 24000;
-// Played a little fast so the voice sits higher: 1.06 is about one semitone up (and 6% quicker).
-// ponytail: tape-style speed-up, pitch and tempo move together; a real pitch shifter if tempo must stay.
-export const GEMINI_PITCH = 1.06;
-// Left alone Gemini talks slowly. This goes on every sentence's style, after its mood: about 20% quicker (measured).
-export const GEMINI_PACE = 'speaking quickly';
+// Play at true native 24 kHz (1.0x) so Gemini voices sound natural and human rather than pitch-warped or metallic.
+export const GEMINI_PITCH = 1.0;
+// Natural warm conversational pace instead of rushed delivery.
+export const GEMINI_PACE = 'speaking naturally and warmly';
 export const GEMINI_DEFAULT_VOICE = 'Sulafat';
 // Each look's own Gemini voice until the user picks another for it (as each has its own Fish Audio voice).
 export const GEMINI_LOOK_VOICES = { maya: 'Sulafat', classic: 'Puck', anime: 'Leda', sarah: 'Aoede', adrian: 'Achird', rita: 'Despina' };

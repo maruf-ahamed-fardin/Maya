@@ -388,3 +388,277 @@ export class GeminiLiveClient {
     });
   }
 }
+
+export const DESKTOP_TASK_TOOL = {
+  functionDeclarations: [
+    {
+      name: 'run_desktop_task',
+      description: 'Execute a computer action, app launch, file read/write, reminder, calendar/notes task, web search, or drawing on the user PC via Maya Agent.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          request: { type: 'STRING', description: 'Exact user task or question to execute with desktop/web tools' },
+        },
+        required: ['request'],
+      },
+    },
+  ],
+};
+
+/** Setup payload for true bidirectional Audio-to-Audio Gemini Live Call sessions. */
+export function buildLiveCallSetup({ model, voice = GEMINI_DEFAULT_VOICE, systemInstruction = '', includeTools = true } = {}) {
+  const fullModel = String(model).startsWith('models/') ? String(model) : `models/${model}`;
+  return {
+    setup: {
+      model: fullModel,
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: voice || GEMINI_DEFAULT_VOICE },
+          },
+        },
+      },
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+      realtimeInputConfig: {
+        automaticActivityDetection: {
+          disabled: false,
+          startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+          endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+          prefixPaddingMs: 120,
+          silenceDurationMs: 450,
+        },
+        activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
+      },
+      ...(systemInstruction ? { systemInstruction: { parts: [{ text: systemInstruction }] } } : {}),
+      ...(includeTools ? { tools: [DESKTOP_TASK_TOOL] } : {}),
+    },
+  };
+}
+
+/**
+ * Full-duplex Audio-to-Audio Gemini Live Call session over BidiGenerateContent.
+ * Streams 16 kHz mono PCM microphone chunks directly in and plays 24 kHz mono PCM audio back with instant barge-in.
+ */
+export class GeminiLiveCall {
+  constructor({ WebSocketImpl = globalThis.WebSocket, models = GEMINI_LIVE_MODELS, openTimeout = 6000, log = () => {} } = {}) {
+    Object.assign(this, { WebSocketImpl, models, openTimeout, log });
+    this.ws = null;
+    this._ready = false;
+    this._active = false;
+    this._model = null;
+    this._odd = null;
+    this._timer = null;
+    this._pendingAudio = [];
+    this.preferredModelIndex = 0;
+  }
+
+  get active() { return this._active; }
+  get ready() { return this._ready; }
+  get model() { return this._model; }
+
+  async start({
+    key,
+    voice = GEMINI_DEFAULT_VOICE,
+    system = '',
+    includeTools = true,
+    onReady = null,
+    onAudio = null,
+    onInputText = null,
+    onOutputText = null,
+    onInterrupted = null,
+    onTurnComplete = null,
+    onToolCall = null,
+    onError = null,
+    onClose = null,
+  } = {}) {
+    this.stop();
+    if (!key || !this.WebSocketImpl) {
+      const err = new Error(!key ? 'Missing Gemini API key' : 'WebSocket unavailable');
+      onError?.(err);
+      return { ok: false, error: err };
+    }
+
+    this._active = true;
+    const startIdx = this.preferredModelIndex;
+    const indices = [startIdx, ...this.models.map((_, i) => i).filter((i) => i !== startIdx)];
+
+    for (let attempt = 0; attempt < indices.length; attempt++) {
+      if (!this._active) return { ok: false, aborted: true };
+      const idx = indices[attempt];
+      const model = this.models[idx];
+      const ok = await this._connectOne({
+        key, model, modelIndex: idx, voice, system, includeTools,
+        onReady, onAudio, onInputText, onOutputText, onInterrupted, onTurnComplete, onToolCall, onError, onClose,
+      });
+      if (ok.ok) return ok;
+      if (!this._active) return { ok: false, aborted: true };
+      this.log('live_call_connect_error', { model, message: ok.error?.message });
+      if (attempt === indices.length - 1) {
+        this._active = false;
+        onError?.(ok.error);
+        return ok;
+      }
+    }
+    this._active = false;
+    return { ok: false, error: new Error('No Gemini Live model available') };
+  }
+
+  _connectOne(opts) {
+    const {
+      key, model, modelIndex, voice, system, includeTools,
+      onReady, onAudio, onInputText, onOutputText, onInterrupted, onTurnComplete, onToolCall, onError, onClose,
+    } = opts;
+    return new Promise((resolve) => {
+      let settled = false;
+      this._ready = false;
+      this._odd = null;
+      this._pendingAudio = [];
+
+      const ws = new this.WebSocketImpl(`${GEMINI_LIVE_WS}?key=${encodeURIComponent(key)}`);
+      this.ws = ws;
+      this._model = model;
+
+      const whole = (b) => {
+        if (this._odd != null) { b = Buffer.concat([Buffer.from([this._odd]), b]); this._odd = null; }
+        if (b.length % 2) { this._odd = b[b.length - 1]; b = b.subarray(0, b.length - 1); }
+        return b;
+      };
+
+      const failBeforeReady = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(this._timer); this._timer = null;
+        if (this.ws === ws) this._teardownWs();
+        resolve({ ok: false, error: err instanceof Error ? err : new Error(String(err ?? 'Live Call failed')) });
+      };
+
+      this._timer = setTimeout(() => failBeforeReady(new Error(`Gemini Live Call setup timeout (${model})`)), this.openTimeout);
+      this._timer.unref?.();
+
+      ws.onopen = () => {
+        if (settled || this.ws !== ws) return;
+        try {
+          ws.send(JSON.stringify(buildLiveCallSetup({ model, voice, systemInstruction: system, includeTools })));
+        } catch (err) {
+          failBeforeReady(err);
+        }
+      };
+
+      ws.onmessage = async (ev) => {
+        if (this.ws !== ws) return;
+        let raw;
+        try { raw = await decodeFrame(ev?.data ?? ev); } catch { return; }
+        if (!raw) return;
+        let msg;
+        try { msg = JSON.parse(raw); } catch { return; }
+
+        if (msg.error) {
+          const err = new Error(msg.error.message || 'Gemini Live Call error');
+          if (!settled) return failBeforeReady(err);
+          onError?.(err);
+          this.stop();
+          return;
+        }
+
+        if (!settled && ('setupComplete' in msg)) {
+          settled = true;
+          clearTimeout(this._timer); this._timer = null;
+          this._ready = true;
+          this.preferredModelIndex = modelIndex;
+          for (const frame of this._pendingAudio.splice(0)) this.sendAudio(frame.b64, frame.rate);
+          onReady?.({ model });
+          resolve({ ok: true, model });
+          return;
+        }
+
+        if (Array.isArray(msg.toolCall?.functionCalls)) {
+          for (const fc of msg.toolCall.functionCalls) onToolCall?.(fc);
+        }
+
+        const sc = msg.serverContent;
+        if (!sc) return;
+        if (sc.interrupted) {
+          this._odd = null;
+          onInterrupted?.();
+        }
+        if (sc.inputTranscription?.text) onInputText?.(sc.inputTranscription.text);
+        if (sc.outputTranscription?.text) onOutputText?.(sc.outputTranscription.text);
+        const parts = sc.modelTurn?.parts;
+        if (Array.isArray(parts)) {
+          for (const part of parts) {
+            const inline = part?.inlineData;
+            if (!inline?.data || !/^audio\/pcm/i.test(String(inline.mimeType ?? ''))) continue;
+            const pcm = whole(Buffer.from(inline.data, 'base64'));
+            if (pcm.length) onAudio?.(pcm, parsePcmRate(inline.mimeType));
+          }
+        }
+        if (sc.turnComplete) onTurnComplete?.();
+      };
+
+      ws.onerror = () => {
+        const err = new Error(`Gemini Live Call connection error (${model})`);
+        if (!settled) failBeforeReady(err);
+        else { onError?.(err); this.stop(); }
+      };
+
+      ws.onclose = () => {
+        if (!settled) failBeforeReady(new Error(`Gemini Live Call closed before setup (${model})`));
+        else if (this.ws === ws) {
+          this._teardownWs();
+          this._active = false;
+          onClose?.();
+        }
+      };
+    });
+  }
+
+  sendAudio(pcmBase64, rate = 16000) {
+    if (!this._active || !pcmBase64) return false;
+    if (!this._ready || !this.ws) {
+      // Buffer up to ~1s of speech while setup handshake finishes so the very first word isn't lost.
+      if (this._pendingAudio.length < 14) this._pendingAudio.push({ b64: pcmBase64, rate });
+      return true;
+    }
+    try {
+      this.ws.send(JSON.stringify({
+        realtimeInput: {
+          audio: { mimeType: `audio/pcm;rate=${rate}`, data: pcmBase64 },
+        },
+      }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  sendToolResponse(functionResponses) {
+    if (!this._active || !this._ready || !this.ws || !Array.isArray(functionResponses)) return false;
+    try {
+      this.ws.send(JSON.stringify({ toolResponse: { functionResponses } }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _teardownWs() {
+    clearTimeout(this._timer); this._timer = null;
+    this._ready = false;
+    this._odd = null;
+    this._pendingAudio = [];
+    const ws = this.ws;
+    this.ws = null;
+    if (!ws) return;
+    try {
+      ws.onopen = null; ws.onmessage = null; ws.onerror = null; ws.onclose = null;
+      ws.close?.();
+    } catch { /* already closed */ }
+  }
+
+  stop() {
+    this._active = false;
+    this._teardownWs();
+  }
+}

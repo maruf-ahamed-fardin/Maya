@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import {
+  DESKTOP_TASK_TOOL,
   GEMINI_LIVE_MODELS,
   GEMINI_LIVE_RATE,
   GEMINI_LIVE_WS,
+  GeminiLiveCall,
   GeminiLiveClient,
+  buildLiveCallSetup,
   buildLiveSetup,
   canUseFastLive,
   liveSystemPrompt,
@@ -225,6 +228,86 @@ function makeHarness() {
   assert.equal(r.ok, false);
   assert.equal(r.aborted, true);
   assert.equal(sockets[0].closed, true);
+}
+
+// 8. Audio-to-Audio GeminiLiveCall: VAD + barge-in + realtimeInput + transcriptions + desktop tool bridge + fallback.
+{
+  const setup = buildLiveCallSetup({ model: 'gemini-2.5-flash-native-audio-preview-12-2025', voice: 'Sulafat', systemInstruction: 'Natural.' });
+  assert.deepEqual(setup.setup.inputAudioTranscription, {});
+  assert.deepEqual(setup.setup.outputAudioTranscription, {});
+  assert.equal(setup.setup.realtimeInputConfig.activityHandling, 'START_OF_ACTIVITY_INTERRUPTS');
+  assert.equal(setup.setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 450);
+  assert.deepEqual(setup.setup.tools, [DESKTOP_TASK_TOOL]);
+
+  const { FakeWS, sockets } = makeHarness();
+  const call = new GeminiLiveCall({ WebSocketImpl: FakeWS, models: ['m1', 'm2'] });
+  const events = { ready: 0, audio: [], inText: [], outText: [], interrupted: 0, turns: 0, tools: [] };
+
+  const startP = call.start({
+    key: 'AIza-live',
+    voice: 'Sulafat',
+    system: 'Natural.',
+    onReady: () => events.ready++,
+    onAudio: (pcm, rate) => events.audio.push({ bytes: [...pcm], rate }),
+    onInputText: (t) => events.inText.push(t),
+    onOutputText: (t) => events.outText.push(t),
+    onInterrupted: () => events.interrupted++,
+    onTurnComplete: () => events.turns++,
+    onToolCall: (fc) => events.tools.push(fc),
+  });
+  await tick();
+  // First model fails -> falls back automatically to m2!
+  sockets[0].serverOpen();
+  sockets[0].serverJson({ error: { message: 'unavailable' } });
+  await tick();
+  assert.equal(sockets.length, 2);
+  // Queue one audio chunk before setupComplete: flushed as soon as setupComplete arrives.
+  call.sendAudio(b64([10, 20]), 16000);
+  sockets[1].serverOpen();
+  sockets[1].serverBufferJson({ setupComplete: {} });
+  const started = await startP;
+  assert.equal(started.ok, true);
+  assert.equal(started.model, 'm2');
+  assert.equal(events.ready, 1);
+  assert.deepEqual(sockets[1].sent[1], {
+    realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: b64([10, 20]) } },
+  });
+
+  // Live audio in, transcriptions, native 24kHz PCM out (odd-byte aligned), barge-in, tool call, turnComplete.
+  call.sendAudio(b64([30, 40]), 16000);
+  assert.equal(sockets[1].sent.length, 3);
+  sockets[1].serverJson({
+    serverContent: {
+      inputTranscription: { text: 'Maya, chrome kholo' },
+      outputTranscription: { text: 'Opening Chrome.' },
+      modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: b64([1, 2, 3]) } }] },
+    },
+  });
+  sockets[1].serverJson({
+    serverContent: {
+      modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: b64([4, 5, 6]) } }] },
+      turnComplete: true,
+    },
+  });
+  sockets[1].serverJson({ serverContent: { interrupted: true } });
+  sockets[1].serverJson({ toolCall: { functionCalls: [{ id: 'tc1', name: 'run_desktop_task', args: { request: 'Open Chrome' } }] } });
+  await tick();
+  assert.deepEqual(events.inText, ['Maya, chrome kholo']);
+  assert.deepEqual(events.outText, ['Opening Chrome.']);
+  assert.deepEqual(events.audio, [{ bytes: [1, 2], rate: 24000 }, { bytes: [3, 4, 5, 6], rate: 24000 }]);
+  assert.equal(events.turns, 1);
+  assert.equal(events.interrupted, 1);
+  assert.equal(events.tools.length, 1);
+  assert.equal(events.tools[0].id, 'tc1');
+
+  assert.equal(call.sendToolResponse([{ id: 'tc1', name: 'run_desktop_task', response: { result: 'Opened Chrome.' } }]), true);
+  assert.deepEqual(sockets[1].sent.at(-1), {
+    toolResponse: { functionResponses: [{ id: 'tc1', name: 'run_desktop_task', response: { result: 'Opened Chrome.' } }] },
+  });
+
+  call.stop();
+  assert.equal(call.active, false);
+  assert.equal(sockets[1].closed, true);
 }
 
 console.log('geminilive tests: passed');

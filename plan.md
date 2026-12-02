@@ -51,6 +51,14 @@
 - [x] **Level 3 (Instant Gemini Live WebSocket Voice):** Added `geminilive.mjs` (`GeminiLiveClient` over `BidiGenerateContent`, `gemini-2.5-flash-native-audio-preview-12-2025` / `gemini-3.8-live` fallback, pre-warmed socket, binary/text frame decoding, odd-byte PCM alignment, conservative `needsDesktopTool` routing) wired into `sidekick.mjs` and `panel/panel.js` (`Instant voice (Gemini Live)` toggle) with `test/geminilive.test.mjs`.
 - [x] **Verification:** Full `npm test` (77+ test files), `./bundle.sh` (`dist/sidekick.mjs` & `dist/agentrun.mjs` syntax-checked), local Rust `wake.rs` + `logic.rs` tests, and `hands-win` `cargo check` all passed.
 
+### Phase 8: Full-Duplex Audio-to-Audio Live Call, Non-Robotic Voice & Zero-Lag Voiceprint Lock
+- [x] **Natural 24kHz Voice & Hidden 22s Thinking Fix:** Restored `GEMINI_PITCH = 1.0` (true native 24 kHz) and warm conversational pace in `gemini.mjs`; added `geminiNoThinkOptions` in `effort.mjs` (`thinkingLevel: 'MINIMAL'` on Gemini 3.x / `thinkingBudget: 0` on 2.5) passed via `providerOptions` in `sidekick.mjs`.
+- [x] **Early-Window Local Voiceprint Engine (`voiceprint.mjs`):** Zero-dependency 68-dim zero-centered MFCC + Delta + F0 pitch + spectral speaker embedding (~3 ms CPU) with `StreamingVoiceGate` (verifies first ~640 ms mid-sentence, flushes live with ~0 ms end-of-utterance delay, drops unrecognized speakers) + `enrollVoiceprint` + `test/voiceprint.test.mjs`.
+- [x] **Audio-to-Audio `GeminiLiveCall` (`geminilive.mjs`):** Full-duplex 16 kHz PCM in → 24 kHz PCM out over `BidiGenerateContent` with fast VAD (`silenceDurationMs: 450`), instant barge-in (`START_OF_ACTIVITY_INTERRUPTS`), input/output transcriptions, and `run_desktop_task` tool handoff back to Maya Agent.
+- [x] **`Ctrl+Alt` ON/OFF Call Toggle & Raw PCM Streaming:** Added `Phase::Call`, `call_toggle_mode`, `call_mode`, and 80 ms 16 kHz `call_pcm` streaming to `voice-win/src/main.rs`, macOS `voice/main.swift`, `src-tauri/src/voice.rs`, and `src-tauri/src/main.rs`.
+- [x] **Overlay Pill, Tray Menu & Settings UI:** Added clickable floating `LIVE CALL` pill with voiceprint match/ignore badge (`host.js`), tray & Home `Live Call` toggle, `Tap Ctrl+Alt for Live Call`, Bluetooth HFP mic warning, and 8s `Enroll my voice` + strictness controls (`panel.js`, `sidekick.mjs`).
+- [x] **Verification:** All 78 sidecar test files (`npm test`), `esbuild` + `rebrand.mjs` bundle (`node --check`), and local Rust `wake.rs` + `logic.rs` tests passed.
+
 ---
 
 ## Commit Log & Notes

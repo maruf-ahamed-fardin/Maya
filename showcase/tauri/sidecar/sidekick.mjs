@@ -48,11 +48,12 @@ import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } from './limits.mjs';
-import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
+import { SLOTS, geminiNoThinkOptions, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES, fishVoiceId } from './fish.mjs';
 import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_PITCH, GEMINI_VOICES } from './gemini.mjs';
-import { GeminiLiveClient, canUseFastLive, liveSystemPrompt } from './geminilive.mjs';
+import { GeminiLiveCall, GeminiLiveClient, canUseFastLive, liveSystemPrompt } from './geminilive.mjs';
+import { STRICTNESS, StreamingVoiceGate, deleteVoiceprint, enrollVoiceprint, loadVoiceprint, saveVoiceprint } from './voiceprint.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
@@ -138,7 +139,7 @@ const DEFAULTS = {
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
   efforts: { default: 'off' }, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
-  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: true, liveVoice: true, liveFast: true, setupVersion: 0, size: 'default', look: 'maya', introDone: false,
+  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: true, liveVoice: true, liveFast: true, callToggle: true, voiceprintOn: false, voiceprintStrictness: 'balanced', setupVersion: 0, size: 'default', look: 'maya', introDone: false,
   replies: 'voice', // 'voice': spoken (with Gemini, Fish Audio or VoiceStudio) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
   tts: 'gemini', // which one speaks: 'gemini' (free AI Studio key), 'fish' (Fish Audio) or 'voicestudio' (local)
@@ -282,6 +283,170 @@ async function prewarmGeminiLive() {
   if (config.liveFast === false || config.provider !== 'gemini' || tts().id !== 'gemini' || !VOICE_ON()) return;
   const [k] = await voiceKey('gemini').catch(() => [null]);
   if (k) geminiLive.prewarm({ key: k, voice: geminiVoice(), system: livePromptForFast() });
+}
+
+// ---------- Full-duplex Audio-to-Audio Live Call & Local Voiceprint Lock ----------
+const VOICEPRINT_PATH = path.join(DATA_DIR, 'voiceprint.json');
+let voiceprintProfile = loadVoiceprint(VOICEPRINT_PATH);
+let vpEnroll = null; // { chunks, startedAt, secsLeft, timer }
+let suppressTts = false;
+const liveCall = { on: false, starting: false, speechId: null, inText: '', outText: '', vpStatus: null };
+const callSession = new GeminiLiveCall({ log: (k, d) => logLine(k, d) });
+const voiceGate = new StreamingVoiceGate({
+  profile: voiceprintProfile,
+  enabled: !!config.voiceprintOn,
+  strictness: config.voiceprintStrictness || 'balanced',
+  onForward: (buf) => { if (liveCall.on && callSession.active) callSession.sendAudio(buf.toString('base64'), 16000); },
+  onStatus: (st) => { liveCall.vpStatus = st.state; ui({ kind: 'live_call', on: true, status: st.state, score: st.score, voiceprint: voiceGate.active }); },
+});
+
+async function startLiveCall() {
+  if (liveCall.on || liveCall.starting) return;
+  if (vpEnroll) stopVoiceprintEnroll(true);
+  await voiceKeysLoaded;
+  if (!VOICE_OK || !config.voice) { say(`Turn on Voice control on the Listening page in ${PANEL} first.`, 'concerned'); return; }
+  const [k] = await voiceKey('gemini').catch(() => [null]);
+  if (!k) { say(`Add your free Google AI Studio key on the Model page in ${PANEL} to start Live Call.`, 'concerned'); return; }
+  controller?.abort(); speech.stop(); geminiLive.reset();
+  Object.assign(liveCall, { on: true, starting: true, speechId: `lc${Date.now()}`, inText: '', outText: '', vpStatus: null });
+  voiceGate.setProfile(voiceprintProfile);
+  voiceGate.setEnabled(!!config.voiceprintOn);
+  voiceGate.setStrictness(config.voiceprintStrictness || 'balanced');
+  voiceGate.reset();
+  send({ type: 'call_mode', on: true });
+  ui({ kind: 'live_call', on: true, status: 'connecting', voiceprint: voiceGate.active });
+  menu();
+  const res = await callSession.start({
+    key: k,
+    voice: geminiVoice(),
+    system: livePromptForFast(),
+    includeTools: true,
+    onReady: ({ model }) => {
+      if (!liveCall.on) return;
+      liveCall.starting = false;
+      logLine('live_call_ready', { model, voice: geminiVoice(), voiceprint: voiceGate.active });
+      ui({ kind: 'live_call', on: true, status: 'listening', voiceprint: voiceGate.active });
+      menu();
+    },
+    onAudio: (pcm, rate) => {
+      if (!liveCall.on) return;
+      ui({ kind: 'speech', id: liveCall.speechId, rate, pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') });
+    },
+    onInterrupted: () => {
+      if (!liveCall.on) return;
+      ui({ kind: 'speech', stop: true });
+      liveCall.speechId = `lc${Date.now()}`;
+    },
+    onInputText: (delta) => { liveCall.inText += delta; },
+    onOutputText: (delta) => { liveCall.outText += delta; },
+    onTurnComplete: () => {
+      if (!liveCall.on) return;
+      const out = liveCall.outText.trim(), inp = liveCall.inText.trim();
+      ui({ kind: 'speech', id: liveCall.speechId, end: true, ...(out.length ? { chars: out.length } : {}) });
+      voiceGate.noteAssistantFinished();
+      if ((inp || out) && session) {
+        session.messages.push({ role: 'user', content: inp || '(spoken)' }, { role: 'assistant', content: out || '(spoken reply)' });
+        session.lastActiveAt = Date.now();
+        saveSession(session);
+        agent = null;
+      }
+      liveCall.inText = ''; liveCall.outText = ''; liveCall.speechId = `lc${Date.now()}`;
+    },
+    onToolCall: async (fc) => {
+      if (!liveCall.on || fc?.name !== 'run_desktop_task') return;
+      const req = String(fc.args?.request ?? '').trim();
+      if (!req) return;
+      logLine('live_call_tool', { id: fc.id, chars: req.length });
+      suppressTts = true;
+      try {
+        await enqueue(req, { byVoice: false });
+        callSession.sendToolResponse([{ id: fc.id, name: fc.name, response: { result: lastReply || 'Done.' } }]);
+      } catch (e) {
+        callSession.sendToolResponse([{ id: fc.id, name: fc.name, response: { error: String(e?.message ?? e) } }]);
+      } finally {
+        suppressTts = false;
+      }
+    },
+    onError: (err) => {
+      logLine('live_call_error', { message: String(err?.message ?? err) });
+      if (liveCall.on) {
+        stopLiveCall('error');
+        say(`Live Call disconnected: ${voiceWhy(err?.message || 'connection error')}.`, 'concerned');
+      }
+    },
+    onClose: () => { if (liveCall.on) stopLiveCall('closed'); },
+  });
+  if (!res.ok && !res.aborted && liveCall.on) stopLiveCall('failed');
+}
+
+function stopLiveCall(why = 'user') {
+  if (!liveCall.on && !liveCall.starting) return;
+  liveCall.on = false; liveCall.starting = false;
+  callSession.stop();
+  voiceGate.reset();
+  send({ type: 'call_mode', on: false });
+  ui({ kind: 'speech', stop: true });
+  ui({ kind: 'live_call', on: false });
+  logLine('live_call_end', { why });
+  menu();
+}
+
+function toggleLiveCall() {
+  if (liveCall.on || liveCall.starting) stopLiveCall('toggle');
+  else startLiveCall().catch((e) => console.error('live_call', e));
+}
+
+function startVoiceprintEnroll() {
+  if (vpEnroll) return;
+  if (!VOICE_OK || !config.voice) { panelNote('Turn on Voice control first to enroll your voice.', true); return; }
+  if (liveCall.on || liveCall.starting) stopLiveCall('enroll');
+  vpEnroll = { chunks: [], startedAt: Date.now(), secsLeft: 8, timer: null };
+  send({ type: 'call_mode', on: true });
+  panelNote('Speak naturally for 8 seconds (any Bangla, Banglish, or English sentence)…');
+  vpEnroll.timer = setInterval(() => {
+    if (!vpEnroll) return;
+    const left = Math.max(0, 8 - Math.floor((Date.now() - vpEnroll.startedAt) / 1000));
+    vpEnroll.secsLeft = left;
+    panel();
+    if (left <= 0) stopVoiceprintEnroll(false);
+  }, 500);
+  menu();
+}
+
+function stopVoiceprintEnroll(cancel = false) {
+  const e = vpEnroll;
+  if (!e) return;
+  vpEnroll = null;
+  clearInterval(e.timer);
+  send({ type: 'call_mode', on: false });
+  if (cancel) { panelNote('Voice enrollment cancelled.'); menu(); return; }
+  const res = enrollVoiceprint(e.chunks);
+  if (!res.ok) {
+    panelNote('Not enough clear voice heard — speak normally for 5–8 seconds and try again.', true);
+    menu();
+    return;
+  }
+  voiceprintProfile = res.profile;
+  saveVoiceprint(VOICEPRINT_PATH, voiceprintProfile);
+  config.voiceprintOn = true;
+  saveConfig();
+  voiceGate.setProfile(voiceprintProfile);
+  voiceGate.setEnabled(true);
+  logLine('voiceprint_enrolled', { voicedMs: res.profile.voicedMs, consistency: res.profile.consistency });
+  panelNote('Voiceprint saved! Only your voice will trigger Live Call.');
+  menu();
+}
+
+function clearVoiceprint() {
+  if (vpEnroll) stopVoiceprintEnroll(true);
+  deleteVoiceprint(VOICEPRINT_PATH);
+  voiceprintProfile = null;
+  config.voiceprintOn = false;
+  saveConfig();
+  voiceGate.setProfile(null);
+  voiceGate.setEnabled(false);
+  panelNote('Voiceprint cleared.');
+  menu();
 }
 // The Gemini voice speaks with the AI's Gemini key unless it has one of its own: after that key is added, changed or
 // removed on the Model page, the voice follows.
@@ -831,7 +996,7 @@ function anim(name, args = {}) {
 // Tools that take long enough to need a spoken beat first.
 const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows']);
 // How replies are written: for bubbles (text only), or for the ear (spoken with Fish Audio or Gemini, details on screen).
-const VOICE_ON = () => config.replies === 'voice' && speech.on;
+const VOICE_ON = () => !suppressTts && config.replies === 'voice' && speech.on;
 // VoiceStudio's engines would read voice cues out, so its prompt has no cue paragraph (and any cue left is removed).
 const replyStyle = () => (!VOICE_ON() ? TEXT_STYLE : tts().local ? VOICE_STYLE.replace(/^Your voice carries feeling:.*\n/m, '') : VOICE_STYLE);
 const TEXT_STYLE = `You talk through small speech bubbles: one to three sentences unless asked for detail. Light markdown shows (**bold** for the key word, \`code\` for commands and file names, [links](https://…), and a file or folder on this computer as [its name](file:///full/path, spaces as %20), which opens with a click); no headings or tables in a bubble, and never narrate actions like *waves*. Amounts, a comparison, a place, dates, a process and maths are drawn, not listed: for those use draw and write no "- " lines. When the answer is genuinely a list, steps or a breakdown, it shows on a card beside you: a one-sentence answer, 3 to 6 short "- " points (one fact each, under 20 words), and, if you used the web this turn, a line "Sources: " with the site names as [name](url) links; the card renders all markdown, but no preamble. A quick fact from the web (a score, a date, the weather, who someone is) stays a short bubble, with no points and no sources. An emoji now and then is fine. `;
@@ -1040,6 +1205,7 @@ function makeAgent(cc) {
   agent = new Agent({
     ...common,
     provider: config.provider,
+    providerOptions: geminiNoThinkOptions(config.provider, config.model, common.thinking),
     // One hour on Anthropic (falls back to 5 min elsewhere); the key keeps one conversation on one cache.
     cacheRetention: 'long',
     promptCacheKey: session?.id ? `roamies-${session.id}` : undefined,
@@ -2379,6 +2545,7 @@ function menu() {
     { id: 'panel', label: 'Open Panel…' },
     { id: 'show', label: `Show ${lookName()}`, ...(HOTKEYS_OK ? { accel: keys().summon } : {}) },
     { id: 'ask', label: `Ask ${lookName()}…`, enabled: !busy },
+    ...(VOICE_OK && config.voice ? [{ id: 'call_toggle', label: liveCall.on || liveCall.starting ? 'End Live Call' : `Start Live Call${HOTKEYS_OK ? ` (${talkWords()})` : ''}` }] : []),
     ...(SNAP_OK ? [{ id: 'snap', label: 'Ask About an Area…', accel: keys().snap }] : []),
     { id: 'stop', label: 'Stop', enabled: busy },
     { id: 'diagnostics', label: 'Save Diagnostics…', enabled: !diagnosing },
@@ -2464,6 +2631,16 @@ function panelState() {
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
     geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
     liveFast: config.liveFast !== false,
+    callOn: !!(liveCall.on || liveCall.starting),
+    callToggle: config.callToggle !== false,
+    voiceprint: {
+      on: !!config.voiceprintOn,
+      enrolled: !!voiceprintProfile,
+      enrolling: !!vpEnroll,
+      secsLeft: vpEnroll?.secsLeft ?? 0,
+      strictness: config.voiceprintStrictness || 'balanced',
+      consistency: voiceprintProfile?.consistency ?? null,
+    },
     studio: tts().local ? studioState() : null,
     voice: VOICE_OK ? {
       on: !!config.voice, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, studioSpeak: config.studioSpeak === 'full' || config.studioSpeak === 'medium' ? config.studioSpeak : 'short', keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, autoListen: !!config.autoListen, liveVoice: !!config.liveVoice, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
@@ -2486,7 +2663,7 @@ const SPEECH_LANGS = ['auto', 'en-US', 'ar-SA', 'he-IL', 'es-ES', 'fr-FR', 'de-D
 const speechLangId = () => (SPEECH_LANGS.includes(config.speechLang) ? config.speechLang : 'auto');
 let langInfo = null; // what the voice helper settled on for it: { id, engine, online }
 const voiceConfig = () => {
-  send({ type: 'voice_config', enabled: VOICE_OK && config.voice && voiceReady(), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto', ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
+  send({ type: 'voice_config', enabled: VOICE_OK && config.voice && voiceReady(), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, callToggle: config.callToggle !== false, wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto', ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
   send({ type: 'pill', on: notchMode() === 'off' });
 };
@@ -2547,7 +2724,7 @@ function onVoice(m) {
     onSpoken(m.text.trim(), m.area);
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
-  else if (m.type === 'voice_ready') micPick();
+  else if (m.type === 'voice_ready') { micPick(); send({ type: 'call_toggle_mode', on: config.callToggle !== false }); }
   else if (m.type === 'voice_mics') { mics = cleanMics(m); panel(); }
   else if (m.type === 'voice_lang') { langInfo = { id: String(m.id ?? ''), engine: String(m.engine ?? ''), online: !!m.online }; logLine('speech_lang', langInfo); panel(); }
   else if (m.type === 'voice_error') {
@@ -2627,7 +2804,7 @@ function onWriteTap() {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); geminiLive.reset(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'stop') { stopLiveCall('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); geminiLive.reset(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
@@ -2730,6 +2907,17 @@ async function onMenu(id, via) {
     config.geminiModel = id.slice(12); saveConfig(); if (tts().id === 'gemini') speech.setModel(config.geminiModel); menu();
   }
   else if (id === 'livefast') { config.liveFast = config.liveFast === false; saveConfig(); if (!config.liveFast) geminiLive.reset(); menu(); }
+  else if (id === 'call_toggle') toggleLiveCall();
+  else if (id === 'calltoggle') { config.callToggle = config.callToggle === false; saveConfig(); send({ type: 'call_toggle_mode', on: config.callToggle }); menu(); }
+  else if (id === 'voiceprint') {
+    if (!voiceprintProfile && !config.voiceprintOn) startVoiceprintEnroll();
+    else { config.voiceprintOn = !config.voiceprintOn; voiceGate.setEnabled(config.voiceprintOn); saveConfig(); menu(); }
+  }
+  else if (id === 'vp_enroll') { if (vpEnroll) stopVoiceprintEnroll(true); else startVoiceprintEnroll(); }
+  else if (id === 'vp_clear') clearVoiceprint();
+  else if (id.startsWith('vp_strict:') && Object.hasOwn(STRICTNESS, id.slice(10))) {
+    config.voiceprintStrictness = id.slice(10); voiceGate.setStrictness(config.voiceprintStrictness); saveConfig(); menu();
+  }
   // Scheduled jobs, from the Abilities page's Routines tab. Remove is asked first in the panel's own words.
   else if (/^job:(run|pause|resume|remove):j[0-9a-f]+$/.test(id)) {
     const [, what, jid] = id.split(':');
@@ -3093,6 +3281,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     agents.sync();
   } else if (m.type?.startsWith('ob_') || m.type?.startsWith('chat_') || m.type === 'set_keys' || m.type === 'set_actions' || m.type === 'set_login' || m.type === 'keybind_error') onGuide(m).catch((e) => console.error('guide', e));
   else if (m.type?.startsWith('voice')) onVoice(m);
+  else if (m.type === 'call_toggle') toggleLiveCall();
+  else if (m.type === 'call_state') { if (!m.on && liveCall.on && !liveCall.starting) stopLiveCall('helper'); }
+  else if (m.type === 'call_pcm' && typeof m.pcm === 'string') {
+    const buf = Buffer.from(m.pcm, 'base64');
+    if (vpEnroll) vpEnroll.chunks.push(buf);
+    else if (liveCall.on) voiceGate.push(buf, typeof m.rms === 'number' ? m.rms : null);
+  }
   else if (m.type === 'snap') areaSnap();
   else if (m.type === 'write_tap') onWriteTap();
   else if (m.type === 'auto_listen') {
