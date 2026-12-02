@@ -616,9 +616,13 @@ enum WakeWord {
 
 final class Voice {
     // wake: listening quietly for "Hey Roamies" (no pill, nothing muted); hearing it turns into a hands-free take.
-    enum Phase { case idle, wake, armed, holding, handsFree, finishing }
+    enum Phase { case idle, wake, armed, holding, handsFree, finishing, call }
 
     private var phase = Phase.idle
+    var callToggleMode = false
+    private var callEngine: AVAudioEngine?
+    private var callSamples: [Float] = []
+    private let callLock = NSLock()
     // How long a hands-free take waits for words before giving up (auto-listen's setting; 8 s otherwise).
     private var nothingWait = 8.0
     private var chordAt = 0.0, listenAt = 0.0, heardAt = 0.0, voiceAt = 0.0, levelAt = 0.0, releasedAt: Double?
@@ -829,7 +833,16 @@ final class Voice {
         case .armed:
             // Only the first moment decides shortcut vs. talk: ⌃⌥ plus a key pressed since, ⇧ or ⌘ is a shortcut.
             if down && Self.isShortcut(extra: extra, heldAtArm: heldAtArm, now: keysDown()) { log("not a talk: ⌃⌥ was part of a shortcut"); cancel(); blocked = true; return }
-            if released { phase = .handsFree; showListening("handsfree", now); return }
+            if released {
+                if callToggleMode {
+                    stopAudio(close: false)
+                    phase = .idle
+                    ink.setArmed(false)
+                    emit(["type": "call_toggle"])
+                    return
+                }
+                phase = .handsFree; showListening("handsfree", now); return
+            }
             if down && now - chordAt >= Self.tapLimit { phase = .holding; showListening("hold", now) }
         case .holding:
             if released { end("released"); finish(); return }
@@ -842,8 +855,86 @@ final class Voice {
             if !best.isEmpty && (quiet > Self.pauseEnds || now - heardAt > Self.wordsEnd) { end(quiet > Self.pauseEnds ? "pause" : "no new words"); finish() }
             else if best.isEmpty && now - listenAt > nothingWait { end("nothing heard"); cancel() }
             else if now - listenAt > Self.maxSession { end("max length"); finish() }
+        case .call:
+            if chord && !prevChord && !blocked { blocked = true; stopCall(); emit(["type": "call_toggle"]); return }
+            flushCallPcm()
         case .finishing:
             break
+        }
+    }
+
+    func startCall() {
+        if phase == .call { return }
+        stopWake()
+        if phase != .idle { cancel() }
+        stopAudio(close: true)
+        let eng = AVAudioEngine()
+        let input = eng.inputNode
+        if let dev = InputDevice.forListening() { _ = InputDevice.use(dev, on: input) }
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            emit(["type": "error", "code": "no_input", "reason": "missing"])
+            return
+        }
+        let step = format.sampleRate / 16000.0
+        callLock.lock(); callSamples.removeAll(); callLock.unlock()
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            guard let self, let ch = buffer.floatChannelData?[0] else { return }
+            let n = Int(buffer.frameLength)
+            var out: [Float] = []
+            if step <= 1.01 {
+                out = Array(UnsafeBufferPointer(start: ch, count: n))
+            } else {
+                var idx = 0.0
+                while Int(idx) < n { out.append(ch[Int(idx)]); idx += step }
+            }
+            self.callLock.lock(); self.callSamples.append(contentsOf: out); self.callLock.unlock()
+        }
+        do {
+            eng.prepare()
+            try eng.start()
+            callEngine = eng
+            phase = .call
+            log("call: started")
+            emit(["type": "call_state", "on": true])
+        } catch {
+            log("call: couldn't open mic: \(error.localizedDescription)")
+            emit(["type": "error", "code": "no_input", "reason": "failed", "message": error.localizedDescription])
+        }
+    }
+
+    func stopCall() {
+        guard phase == .call else { return }
+        callEngine?.inputNode.removeTap(onBus: 0)
+        callEngine?.stop()
+        callEngine = nil
+        callLock.lock(); callSamples.removeAll(); callLock.unlock()
+        phase = .idle
+        wakeCooldownUntil = uptime() + Self.wakeCooldown
+        log("call: stopped")
+        emit(["type": "call_state", "on": false])
+    }
+
+    private func flushCallPcm() {
+        let chunkSize = 1280
+        while true {
+            callLock.lock()
+            guard callSamples.count >= chunkSize else { callLock.unlock(); break }
+            let slice = Array(callSamples.prefix(chunkSize))
+            callSamples.removeFirst(chunkSize)
+            callLock.unlock()
+            var sum: Float = 0
+            var data = Data(capacity: chunkSize * 2)
+            for s in slice {
+                sum += s * s
+                let clamped = max(-1.0, min(1.0, s))
+                var v = Int16((clamped * 32767.0).rounded()).littleEndian
+                withUnsafeBytes(of: &v) { data.append(contentsOf: $0) }
+            }
+            let rms = Double((sqrt(sum / Float(chunkSize)) * 10000).rounded() / 10000)
+            let level = min(1, max(0, (Double(20 * log10(max(sqrt(sum / Float(chunkSize)), 1e-7))) + 55) / 40))
+            emit(["type": "level", "v": (level * 100).rounded() / 100])
+            emit(["type": "call_pcm", "pcm": data.base64EncodedString(), "rms": rms])
         }
     }
 
@@ -977,7 +1068,8 @@ final class Voice {
     }
 
     func externalCancel() {
-        if phase == .armed || phase == .holding || phase == .handsFree { cancel() }
+        if phase == .call { stopCall() }
+        else if phase == .armed || phase == .holding || phase == .handsFree { cancel() }
         blocked = true
     }
 
@@ -1577,6 +1669,8 @@ Thread.detachNewThread {
             DispatchQueue.main.async { log(WakeWord.setName(word) ? "wake name: \(WakeWord.custom == nil ? "Roamies" : "custom")" : "wake name refused") }
         // Roamies is answering or speaking: don't listen for the phrase (it mustn't wake itself).
         case "wake_hold": let on = msg["on"] as? Bool == true; DispatchQueue.main.async { voice.wakeHold = on }
+        case "call_toggle_mode": let on = msg["on"] as? Bool == true; DispatchQueue.main.async { voice.callToggleMode = on }
+        case "call_mode": let on = msg["on"] as? Bool == true; DispatchQueue.main.async { if on { voice.startCall() } else { voice.stopCall() } }
         case "mute": if let on = msg["on"] as? Bool { DispatchQueue.main.async { OutputMute.enabled = on; if !on { OutputMute.end() } } }
         // The speech language for takes: a locale id such as "ar-SA", or "auto" / "" for the Mac's own languages.
         case "lang": let id = msg["id"] as? String ?? ""; DispatchQueue.main.async { voice.setSpeechLang(id) }

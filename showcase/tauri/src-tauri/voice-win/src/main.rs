@@ -142,6 +142,23 @@ enum Phase {
     Holding,
     HandsFree,
     Finishing,
+    // Full-duplex Audio-to-Audio live call (streams raw 16 kHz PCM frames to the sidecar, no Parakeet STT).
+    Call,
+}
+
+const CALL_CHUNK: usize = 1280; // 80 ms @ 16 kHz mono
+
+fn b64_encode(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = ((c[0] as u32) << 16) | ((c.get(1).copied().unwrap_or(0) as u32) << 8) | (c.get(2).copied().unwrap_or(0) as u32);
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if c.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if c.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
 
 const TAP_LIMIT: f64 = 0.25;
@@ -260,6 +277,8 @@ struct Voice {
     // This take was started by the phrase, which took this many words: they aren't part of what was said.
     woke: bool,
     wake_words: usize,
+    // When on, a quick Ctrl+Alt tap toggles full-duplex live call mode instead of starting a one-shot hands-free take.
+    call_toggle_mode: bool,
     tx: Sender<Ev>,
     t0: Instant,
 }
@@ -311,6 +330,7 @@ impl Voice {
             wake_reading: false,
             woke: false,
             wake_words: 0,
+            call_toggle_mode: false,
             tx,
             t0: Instant::now(),
         }
@@ -324,6 +344,8 @@ impl Voice {
         let Some(m) = keys::mask(names) else { return log(&format!("ignored chord {names:?}")) };
         if self.phase == Phase::Wake {
             self.stop_wake();
+        } else if self.phase == Phase::Call {
+            self.stop_call();
         } else if self.phase != Phase::Idle {
             self.cancel();
         }
@@ -340,6 +362,7 @@ impl Voice {
         match self.phase {
             Phase::Holding | Phase::HandsFree => self.maybe_read(now),
             Phase::Wake => self.tick_wake(now),
+            Phase::Call => self.flush_call_pcm(),
             Phase::Finishing => {
                 if self.tail_until.is_some_and(|t| now >= t) {
                     self.tail_until = None;
@@ -394,8 +417,17 @@ impl Voice {
                     self.cancel();
                     self.blocked = true;
                 } else if released {
-                    self.phase = Phase::HandsFree;
-                    self.show_listening("handsfree", now);
+                    if self.call_toggle_mode {
+                        self.stop_audio();
+                        self.buf.lock().unwrap().clear();
+                        self.phase = Phase::Idle;
+                        self.ink.clear(now);
+                        self.wake_cooldown_until = now + WAKE_COOLDOWN;
+                        emit(json!({ "type": "call_toggle" }));
+                    } else {
+                        self.phase = Phase::HandsFree;
+                        self.show_listening("handsfree", now);
+                    }
                 } else if down && now - self.chord_at >= TAP_LIMIT {
                     self.phase = Phase::Holding;
                     self.show_listening("hold", now);
@@ -431,6 +463,14 @@ impl Voice {
                 } else if now - self.listen_at > MAX_SESSION {
                     self.end("max length", now);
                     self.finish();
+                }
+            }
+            Phase::Call => {
+                // Pressing the talk chord again cleanly ends the live call (no holding needed).
+                if chord && !prev && !self.blocked {
+                    self.blocked = true;
+                    self.stop_call();
+                    emit(json!({ "type": "call_toggle" }));
                 }
             }
             Phase::Finishing => {}
@@ -602,7 +642,7 @@ impl Voice {
         if speech && !matches!(self.phase, Phase::Idle | Phase::Wake) {
             self.spoke = true;
         }
-        if !matches!(self.phase, Phase::Holding | Phase::HandsFree) || now - self.level_at < 0.05 {
+        if !matches!(self.phase, Phase::Holding | Phase::HandsFree | Phase::Call) || now - self.level_at < 0.05 {
             return;
         }
         self.level_at = now;
@@ -684,13 +724,78 @@ impl Voice {
                 self.end("toggled", now);
                 self.finish();
             }
+            Phase::Call => {
+                self.stop_call();
+                emit(json!({ "type": "call_toggle" }));
+            }
             Phase::Finishing => {}
+        }
+    }
+
+    /// Start streaming raw 16 kHz mono PCM frames to the sidecar for full-duplex Gemini Live Call or voiceprint enrollment.
+    fn start_call(&mut self) {
+        if self.phase == Phase::Call {
+            return;
+        }
+        self.stop_wake();
+        if self.phase != Phase::Idle {
+            self.cancel();
+        }
+        if !keys::mic_allowed() {
+            emit(json!({ "type": "error", "code": "permission", "what": "microphone" }));
+            return;
+        }
+        match self.open_audio() {
+            Ok(()) => {
+                self.phase = Phase::Call;
+                log("call: started");
+                emit(json!({ "type": "call_state", "on": true }));
+            }
+            Err(e) => {
+                log(&format!("call: couldn't open mic: {} ({})", e.detail, e.reason));
+                emit(mic_error(&e));
+            }
+        }
+    }
+
+    fn stop_call(&mut self) {
+        if self.phase != Phase::Call {
+            return;
+        }
+        self.stop_audio();
+        self.buf.lock().unwrap().clear();
+        self.phase = Phase::Idle;
+        self.wake_cooldown_until = self.now() + WAKE_COOLDOWN;
+        log("call: stopped");
+        emit(json!({ "type": "call_state", "on": false }));
+    }
+
+    fn flush_call_pcm(&mut self) {
+        loop {
+            let chunk: Vec<f32> = {
+                let mut buf = self.buf.lock().unwrap();
+                if buf.len() < CALL_CHUNK {
+                    break;
+                }
+                buf.drain(..CALL_CHUNK).collect()
+            };
+            let mut sum = 0.0f32;
+            let mut bytes = Vec::with_capacity(chunk.len() * 2);
+            for s in chunk {
+                sum += s * s;
+                let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            let rms = ((sum / CALL_CHUNK as f32).sqrt() * 10000.0).round() / 10000.0;
+            emit(json!({ "type": "call_pcm", "pcm": b64_encode(&bytes), "rms": rms }));
         }
     }
 
     /// Roamies saw its show/hide shortcut: that chord press was a shortcut, not a request to talk.
     fn external_cancel(&mut self) {
-        if matches!(self.phase, Phase::Armed | Phase::Holding | Phase::HandsFree) {
+        if self.phase == Phase::Call {
+            self.stop_call();
+        } else if matches!(self.phase, Phase::Armed | Phase::Holding | Phase::HandsFree) {
             self.cancel();
         }
         self.blocked = true;
@@ -870,6 +975,17 @@ impl Voice {
                 }
                 // Roamies is answering or speaking: don't listen for the phrase (it mustn't wake itself).
                 Some("wake_hold") => self.set_wake_hold(msg.get("on").and_then(Value::as_bool) == Some(true)),
+                Some("call_toggle_mode") => {
+                    self.call_toggle_mode = msg.get("on").and_then(Value::as_bool) == Some(true);
+                    log(&format!("call toggle mode {}", if self.call_toggle_mode { "on" } else { "off" }));
+                }
+                Some("call_mode") => {
+                    if msg.get("on").and_then(Value::as_bool) == Some(true) {
+                        self.start_call();
+                    } else {
+                        self.stop_call();
+                    }
+                }
                 Some("chord") => {
                     let mods: Vec<String> = msg.get("mods").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
                     self.set_chord(&mods);
@@ -886,6 +1002,9 @@ impl Voice {
                     self.stop_wake();
                     let now = self.now();
                     self.back_off_wake(now);
+                } else if self.phase == Phase::Call {
+                    emit(mic_error(&e));
+                    self.stop_call();
                 } else if matches!(self.phase, Phase::Armed | Phase::Holding | Phase::HandsFree) {
                     emit(mic_error(&e));
                     self.cancel();
@@ -1301,6 +1420,37 @@ mod tests {
         v.handle(Ev::AudioFailed(MicError::new("lost", "unplugged")));
         assert_eq!(v.phase, Phase::Idle, "the take ends");
         assert!(v.source.is_none(), "the microphone is off");
+        let _ = std::fs::remove_file(wav);
+    }
+
+    #[test]
+    fn base64_encodes_pcm_bytes_cleanly() {
+        assert_eq!(b64_encode(b""), "");
+        assert_eq!(b64_encode(b"f"), "Zg==");
+        assert_eq!(b64_encode(b"fo"), "Zm8=");
+        assert_eq!(b64_encode(b"foo"), "Zm9v");
+        assert_eq!(b64_encode(&[1, 0, 255, 127]), "AQD/fw==");
+    }
+
+    #[test]
+    fn call_toggle_mode_tap_toggles_live_call_without_holding() {
+        let (mut v, _jobs, wav) = voice();
+        v.handle(Ev::Cmd(json!({ "cmd": "call_toggle_mode", "on": true })));
+        let t0 = v.now();
+        // Tap 1: press & release within TAP_LIMIT -> exits Armed back to Idle (emits call_toggle) instead of HandsFree.
+        v.tick_keys(t0, keys::Held { mods: v.chord, altgr: false });
+        assert_eq!(v.phase, Phase::Armed);
+        v.tick_keys(t0 + 0.05, keys::Held { mods: 0, altgr: false });
+        v.tick_keys(t0 + 0.16, keys::Held { mods: 0, altgr: false });
+        assert_eq!(v.phase, Phase::Idle);
+        // Sidecar opens live call mode -> enters Phase::Call with mic active.
+        v.handle(Ev::Cmd(json!({ "cmd": "call_mode", "on": true })));
+        assert_eq!(v.phase, Phase::Call);
+        assert!(v.source.is_some());
+        // Tap 2: pressing chord cleanly ends Phase::Call without holding.
+        v.tick_keys(t0 + 0.5, keys::Held { mods: v.chord, altgr: false });
+        assert_eq!(v.phase, Phase::Idle);
+        assert!(v.source.is_none());
         let _ = std::fs::remove_file(wav);
     }
 }

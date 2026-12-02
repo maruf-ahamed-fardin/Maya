@@ -2043,6 +2043,9 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         Some("talk_toggle") => to_voice(app, &json!({ "cmd": "toggle" })),
         // Roamies is answering or speaking: the wake word waits, so it can't wake itself.
         Some("wake_hold") => to_voice(app, &json!({ "cmd": "wake_hold", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
+        // Full-duplex Live Call mode (Ctrl+Alt tap toggles call; raw 16 kHz PCM streams directly to sidecar).
+        Some("call_toggle_mode") => to_voice(app, &json!({ "cmd": "call_toggle_mode", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
+        Some("call_mode") => to_voice(app, &json!({ "cmd": "call_mode", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
         // Esc while it's listening: drop the take.
         Some("listen_cancel") => to_voice(app, &json!({ "cmd": "cancel" })),
         // Notch mode: the capsule at the notch shows the listening, so the pill by the cursor stays off.
@@ -2065,6 +2068,8 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                 to_voice(app, &json!({ "cmd": "sound", "on": sound }));
                 let wake = msg.get("wake").and_then(Value::as_bool).unwrap_or(false);
                 to_voice(app, &json!({ "cmd": "wake", "on": wake }));
+                let call_toggle = msg.get("callToggle").and_then(Value::as_bool).unwrap_or(false);
+                to_voice(app, &json!({ "cmd": "call_toggle_mode", "on": call_toggle }));
                 let name = msg.get("wakeName").and_then(Value::as_str).unwrap_or("");
                 to_voice(app, &json!({ "cmd": "wake_name", "word": name }));
                 // The language takes are recognised in ("auto": the Mac's own language list). macOS helper only.
