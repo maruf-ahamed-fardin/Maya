@@ -856,7 +856,7 @@ final class Voice {
             else if best.isEmpty && now - listenAt > nothingWait { end("nothing heard"); cancel() }
             else if now - listenAt > Self.maxSession { end("max length"); finish() }
         case .call:
-            if chord && !prevChord && !blocked { blocked = true; stopCall(); emit(["type": "call_toggle"]); return }
+            if chord && !prevChord && !blocked { blocked = true; stopCall(emitState: false); emit(["type": "call_toggle"]); return }
             flushCallPcm()
         case .finishing:
             break
@@ -903,7 +903,7 @@ final class Voice {
         }
     }
 
-    func stopCall() {
+    func stopCall(emitState: Bool = true) {
         guard phase == .call else { return }
         callEngine?.inputNode.removeTap(onBus: 0)
         callEngine?.stop()
@@ -912,7 +912,7 @@ final class Voice {
         phase = .idle
         wakeCooldownUntil = uptime() + Self.wakeCooldown
         log("call: stopped")
-        emit(["type": "call_state", "on": false])
+        if emitState { emit(["type": "call_state", "on": false]) }
     }
 
     private func flushCallPcm() {
@@ -957,7 +957,7 @@ final class Voice {
         if dryRun { best = ProcessInfo.processInfo.environment["ROAMIES_VOICE_DRYRUN_TEXT"] ?? ""; return }
         // Already allowed: start the mic now so the first word isn't lost. Otherwise wait until
         // the press is clearly a talk (hold or tap), so shortcuts like ⌃⌥S never trigger a prompt.
-        if authorized() { startAudio(device: InputDevice.picked()) }
+        if !callToggleMode && authorized() { startAudio(device: InputDevice.picked()) }
     }
 
     // Whether the recogniser needs Speech Recognition permission: a take's (its speech language decides), or the wake word's.

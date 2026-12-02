@@ -958,7 +958,7 @@
           ? (v.download.status === 'downloading' ? `Downloading the voice model… ${v.download.pct}%` : v.download.status === 'error' ? 'The download failed' : `Needs a ${v.download.size} download`)
           : v.keys ? `Hold ${v.keys} to talk` : 'Press your talk shortcut to talk', v.on, () => act('voice'), 'voice'),
         v.download && v.download.status !== 'downloading' ? el('div', { className: 'links' }, link(v.download.status === 'error' ? 'Retry the download' : `Download (${v.download.size})`, () => act('voicedl'), { k: 'voicedl' })) : null,
-        toggle('Tap Ctrl+Alt for Live Call', v.keys ? `Tap ${v.keys} once to start a continuous zero-delay voice call; tap again to stop (no holding). Hold ${v.keys} to circle on screen.` : 'Start or stop a continuous real-time voice call with one tap.', state.callToggle !== false, () => act('calltoggle'), 'calltoggle'),
+        toggle('Tap Ctrl+Alt for Live Call', v.keys ? `Tap ${v.keys} once to start a continuous zero-delay voice call; press Ctrl+Shift+D (or Esc) to close it. Hold ${v.keys} to circle on screen.` : 'Start a continuous real-time voice call with one tap; press Ctrl+Shift+D to close it.', state.callToggle !== false, () => act('calltoggle'), 'calltoggle'),
         micPicker(v),
         ...voiceprintRows(),
         v.mac ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,

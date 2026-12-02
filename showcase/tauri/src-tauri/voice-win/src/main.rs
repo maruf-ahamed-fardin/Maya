@@ -466,10 +466,11 @@ impl Voice {
                 }
             }
             Phase::Call => {
-                // Pressing the talk chord again cleanly ends the live call (no holding needed).
+                // Pressing the talk chord again cleanly ends the live call (emit only call_toggle so the sidecar
+                // doesn't receive call_state(false) + call_toggle and immediately restart the call).
                 if chord && !prev && !self.blocked {
                     self.blocked = true;
-                    self.stop_call();
+                    self.stop_call_inner(false);
                     emit(json!({ "type": "call_toggle" }));
                 }
             }
@@ -494,8 +495,9 @@ impl Voice {
         self.reading = false;
         self.read_len = 0;
         self.heard_len = 0;
-        // Start the mic now so the first word isn't lost (a shortcut cancels it a moment later).
-        if self.engine.is_some() && keys::mic_allowed() {
+        // Start the mic early for push-to-talk unless tap-for-Live-Call is active (avoids opening & closing WASAPI /
+        // Bluetooth HFP on every quick Ctrl+Alt tap or Ctrl+Alt+S shortcut; Holding opens the mic in show_listening).
+        if !self.call_toggle_mode && self.engine.is_some() && keys::mic_allowed() {
             self.start_audio();
         }
     }
@@ -725,7 +727,7 @@ impl Voice {
                 self.finish();
             }
             Phase::Call => {
-                self.stop_call();
+                self.stop_call_inner(false);
                 emit(json!({ "type": "call_toggle" }));
             }
             Phase::Finishing => {}
@@ -759,6 +761,10 @@ impl Voice {
     }
 
     fn stop_call(&mut self) {
+        self.stop_call_inner(true);
+    }
+
+    fn stop_call_inner(&mut self, emit_state: bool) {
         if self.phase != Phase::Call {
             return;
         }
@@ -767,7 +773,9 @@ impl Voice {
         self.phase = Phase::Idle;
         self.wake_cooldown_until = self.now() + WAKE_COOLDOWN;
         log("call: stopped");
-        emit(json!({ "type": "call_state", "on": false }));
+        if emit_state {
+            emit(json!({ "type": "call_state", "on": false }));
+        }
     }
 
     fn flush_call_pcm(&mut self) {
@@ -1437,9 +1445,10 @@ mod tests {
         let (mut v, _jobs, wav) = voice();
         v.handle(Ev::Cmd(json!({ "cmd": "call_toggle_mode", "on": true })));
         let t0 = v.now();
-        // Tap 1: press & release within TAP_LIMIT -> exits Armed back to Idle (emits call_toggle) instead of HandsFree.
+        // Tap 1: press & release within TAP_LIMIT -> exits Armed back to Idle without thrashing the mic.
         v.tick_keys(t0, keys::Held { mods: v.chord, altgr: false });
         assert_eq!(v.phase, Phase::Armed);
+        assert!(v.source.is_none(), "call_toggle_mode avoids opening/closing the mic during tap Armed");
         v.tick_keys(t0 + 0.05, keys::Held { mods: 0, altgr: false });
         v.tick_keys(t0 + 0.16, keys::Held { mods: 0, altgr: false });
         assert_eq!(v.phase, Phase::Idle);

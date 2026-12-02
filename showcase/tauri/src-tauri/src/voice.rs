@@ -13,6 +13,8 @@ static SNAP_ID: AtomicU32 = AtomicU32::new(0);
 static LIST_ID: AtomicU32 = AtomicU32::new(0);
 /// Id of the Esc hotkey, held only while the Roamie is on screen (0 when it isn't).
 static ESC_ID: AtomicU32 = AtomicU32::new(0);
+/// Id of the Ctrl+Shift+D hotkey to close Live Call, held only while Live Call is active (0 otherwise).
+static CALL_CLOSE_ID: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
     // The hotkey manager must live on the main thread; it also owns the current show/hide hotkey.
@@ -146,6 +148,12 @@ pub(crate) fn init_hotkeys(app: &AppHandle) {
         let snap = e.id() == SNAP_ID.load(Ordering::Relaxed);
         let list = e.id() == LIST_ID.load(Ordering::Relaxed);
         let esc = e.id() != 0 && e.id() == ESC_ID.load(Ordering::Relaxed);
+        let call_close = e.id() != 0 && e.id() == CALL_CLOSE_ID.load(Ordering::Relaxed);
+        if call_close {
+            let app2 = app.clone();
+            let _ = app.run_on_main_thread(move || to_sidecar(&app2, &json!({ "type": "call_close" })));
+            return;
+        }
         if esc {
             // The panel has the keyboard: Esc closes it, as it would without this hotkey.
             let app2 = app.clone();
@@ -247,6 +255,31 @@ pub(crate) fn set_esc(app: &AppHandle, label: &str, on: bool) {
             #[cfg(target_os = "linux")]
             {
                 use global_hotkey::hotkey::Modifiers;
+                let _ = manager.register(HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT | Modifiers::SUPER), Code::F12));
+            }
+        }
+    });
+}
+
+/// Ctrl+Shift+D closes an active Live Call globally from any app; registered only while Live Call is active
+/// so other apps keep Ctrl+Shift+D whenever Live Call is off. Must run on the main thread.
+pub(crate) fn set_call_close(on: bool) {
+    use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+    HOTKEYS.with(|h| {
+        let mut h = h.borrow_mut();
+        let Some((manager, _)) = h.as_mut() else { return };
+        let key = HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyD);
+        let held = CALL_CLOSE_ID.load(Ordering::Relaxed) != 0;
+        if on && !held {
+            match manager.register(key) {
+                Ok(()) => CALL_CLOSE_ID.store(key.id(), Ordering::Relaxed),
+                Err(e) => eprintln!("call_close hotkey: {e}"),
+            }
+        } else if !on && held {
+            let _ = manager.unregister(key);
+            CALL_CLOSE_ID.store(0, Ordering::Relaxed);
+            #[cfg(target_os = "linux")]
+            {
                 let _ = manager.register(HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT | Modifiers::SUPER), Code::F12));
             }
         }

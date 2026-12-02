@@ -272,12 +272,13 @@ const speech = createSpeaker({
   },
 });
 const geminiLive = new GeminiLiveClient({ log: (k, d) => logLine(k, d) });
-const livePromptForFast = () => liveSystemPrompt({
+const livePromptForFast = (includeTools = false) => liveSystemPrompt({
   name: lookName(),
   style: LOOK_STYLE[config.look] ?? LOOK_STYLE.maya,
   userName,
   live,
   facts: listFacts().slice(-12).map((f) => f.text),
+  includeTools,
 });
 async function prewarmGeminiLive() {
   if (config.liveFast === false || config.provider !== 'gemini' || tts().id !== 'gemini' || !VOICE_ON()) return;
@@ -290,6 +291,7 @@ const VOICEPRINT_PATH = path.join(DATA_DIR, 'voiceprint.json');
 let voiceprintProfile = loadVoiceprint(VOICEPRINT_PATH);
 let vpEnroll = null; // { chunks, startedAt, secsLeft, timer }
 let suppressTts = false;
+let lastHelperCallStopAt = 0;
 const liveCall = { on: false, starting: false, speechId: null, inText: '', outText: '', vpStatus: null };
 const callSession = new GeminiLiveCall({ log: (k, d) => logLine(k, d) });
 const voiceGate = new StreamingVoiceGate({
@@ -319,7 +321,7 @@ async function startLiveCall() {
   const res = await callSession.start({
     key: k,
     voice: geminiVoice(),
-    system: livePromptForFast(),
+    system: livePromptForFast(true),
     includeTools: true,
     onReady: ({ model }) => {
       if (!liveCall.on) return;
@@ -360,7 +362,8 @@ async function startLiveCall() {
       suppressTts = true;
       try {
         await enqueue(req, { byVoice: false });
-        callSession.sendToolResponse([{ id: fc.id, name: fc.name, response: { result: lastReply || 'Done.' } }]);
+        if (lastFailed) callSession.sendToolResponse([{ id: fc.id, name: fc.name, response: { error: lastProblem?.text || 'The desktop task failed.' } }]);
+        else callSession.sendToolResponse([{ id: fc.id, name: fc.name, response: { result: lastReply || 'Done.' } }]);
       } catch (e) {
         callSession.sendToolResponse([{ id: fc.id, name: fc.name, response: { error: String(e?.message ?? e) } }]);
       } finally {
@@ -381,6 +384,7 @@ async function startLiveCall() {
 
 function stopLiveCall(why = 'user') {
   if (!liveCall.on && !liveCall.starting) return;
+  if (why === 'helper') lastHelperCallStopAt = Date.now();
   liveCall.on = false; liveCall.starting = false;
   callSession.stop();
   voiceGate.reset();
@@ -393,6 +397,7 @@ function stopLiveCall(why = 'user') {
 
 function toggleLiveCall() {
   if (liveCall.on || liveCall.starting) stopLiveCall('toggle');
+  else if (Date.now() - lastHelperCallStopAt < 600) lastHelperCallStopAt = 0; // guard against older helpers emitting call_state(false) + call_toggle
   else startLiveCall().catch((e) => console.error('live_call', e));
 }
 
@@ -1751,7 +1756,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
     if (!startSent) ui({ kind: 'agent', e: { type: 'start', ...(agentish ? { agentish: true } : {}) } });
     // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
-    voice = VOICE_ON() ? speech.start() : (speech.stop(), null);
+    voice = VOICE_ON() ? speech.start() : (suppressTts || speech.stop(), null);
     turnVoice = voice;
     if (voice && intro) guideVoices.add(voice.id);
     spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
@@ -3282,6 +3287,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (m.type?.startsWith('ob_') || m.type?.startsWith('chat_') || m.type === 'set_keys' || m.type === 'set_actions' || m.type === 'set_login' || m.type === 'keybind_error') onGuide(m).catch((e) => console.error('guide', e));
   else if (m.type?.startsWith('voice')) onVoice(m);
   else if (m.type === 'call_toggle') toggleLiveCall();
+  else if (m.type === 'call_close') { if (vpEnroll) stopVoiceprintEnroll(true); else stopLiveCall('shortcut'); }
   else if (m.type === 'call_state') { if (!m.on && liveCall.on && !liveCall.starting) stopLiveCall('helper'); }
   else if (m.type === 'call_pcm' && typeof m.pcm === 'string') {
     const buf = Buffer.from(m.pcm, 'base64');

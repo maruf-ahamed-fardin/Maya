@@ -28,7 +28,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 
 use sidecar::spawn_sidecar;
-use voice::{init_hotkeys, set_esc, set_hotkey, start_voice, stop_voice, to_voice, voice_binary};
+use voice::{init_hotkeys, set_call_close, set_esc, set_hotkey, start_voice, stop_voice, to_voice, voice_binary};
 
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
 /// The overlay window the sidekick lives in. It moves to whichever screen the cursor is on.
@@ -2043,9 +2043,13 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         Some("talk_toggle") => to_voice(app, &json!({ "cmd": "toggle" })),
         // Roamies is answering or speaking: the wake word waits, so it can't wake itself.
         Some("wake_hold") => to_voice(app, &json!({ "cmd": "wake_hold", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
-        // Full-duplex Live Call mode (Ctrl+Alt tap toggles call; raw 16 kHz PCM streams directly to sidecar).
+        // Full-duplex Live Call mode (Ctrl+Alt tap starts call; Ctrl+Shift+D closes it; raw 16 kHz PCM streams directly to sidecar).
         Some("call_toggle_mode") => to_voice(app, &json!({ "cmd": "call_toggle_mode", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
-        Some("call_mode") => to_voice(app, &json!({ "cmd": "call_mode", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
+        Some("call_mode") => {
+            let on = msg.get("on").and_then(Value::as_bool) == Some(true);
+            set_call_close(on);
+            to_voice(app, &json!({ "cmd": "call_mode", "on": on }));
+        }
         // Esc while it's listening: drop the take.
         Some("listen_cancel") => to_voice(app, &json!({ "cmd": "cancel" })),
         // Notch mode: the capsule at the notch shows the listening, so the pill by the cursor stays off.
