@@ -48,7 +48,7 @@ import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } from './limits.mjs';
-import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
+import { SLOTS, geminiNoThinkOptions, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES, fishVoiceId } from './fish.mjs';
 import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_PITCH, GEMINI_VOICES } from './gemini.mjs';
@@ -1040,6 +1040,7 @@ function makeAgent(cc) {
   agent = new Agent({
     ...common,
     provider: config.provider,
+    providerOptions: geminiNoThinkOptions(config.provider, config.model, common.thinking),
     // One hour on Anthropic (falls back to 5 min elsewhere); the key keeps one conversation on one cache.
     cacheRetention: 'long',
     promptCacheKey: session?.id ? `roamies-${session.id}` : undefined,

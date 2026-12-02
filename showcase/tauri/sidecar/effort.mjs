@@ -18,3 +18,15 @@ export function resolveEffort(setting, supported, fallback = 'low') {
   const at = LADDER.indexOf(want);
   return supported.find((l) => LADDER.indexOf(l) >= at) ?? supported[supported.length - 1];
 }
+
+/**
+ * Gemini 3.x / 2.5 default to server-side thinking when thinkingConfig is omitted (which can add 15-25s latency).
+ * When thinking is explicitly off, pass MINIMAL (Gemini 3.x+) or thinkingBudget: 0 (Gemini 2.5) via providerOptions.
+ */
+export function geminiNoThinkOptions(provider, model, thinking) {
+  if (provider !== 'gemini' || thinking) return undefined;
+  const thinkingConfig = /^gemini-(?:[3-9]|[1-9]\d)(?:\.|-|$)/.test(String(model ?? ''))
+    ? { thinkingLevel: 'MINIMAL' }
+    : { thinkingBudget: 0 };
+  return { generationConfig: { thinkingConfig } };
+}

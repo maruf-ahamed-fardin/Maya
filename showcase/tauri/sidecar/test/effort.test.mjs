@@ -1,6 +1,6 @@
 // Effort per model slot (effort.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { LADDER, SLOTS, isSetting, resolveEffort } from '../effort.mjs';
+import { LADDER, SLOTS, geminiNoThinkOptions, isSetting, resolveEffort } from '../effort.mjs';
 
 const full = ['low', 'medium', 'high', 'xhigh', 'max'];
 assert.equal(resolveEffort('high', full), 'high');
@@ -20,5 +20,9 @@ assert.equal(resolveEffort('high', undefined), null);
 for (const ok of ['', 'off', ...LADDER]) assert.ok(isSetting(ok), ok);
 for (const bad of ['loud', 'LOW', null, undefined, 3]) assert.ok(!isSetting(bad), String(bad));
 assert.deepEqual(SLOTS, ['default', 'computer', 'code', 'agents', 'draw', 'web', 'backup1', 'backup2', 'sub_scout', 'sub_builder', 'sub_writer', 'sub_reviewer', 'sub_tidier']);
+assert.deepEqual(geminiNoThinkOptions('gemini', 'gemini-3.1-flash-lite', undefined), { generationConfig: { thinkingConfig: { thinkingLevel: 'MINIMAL' } } });
+assert.deepEqual(geminiNoThinkOptions('gemini', 'gemini-2.5-flash', null), { generationConfig: { thinkingConfig: { thinkingBudget: 0 } } });
+assert.equal(geminiNoThinkOptions('gemini', 'gemini-3.1-flash-lite', 'low'), undefined);
+assert.equal(geminiNoThinkOptions('openai', 'gpt-6-luna', undefined), undefined);
 
 console.log('effort tests: passed');
