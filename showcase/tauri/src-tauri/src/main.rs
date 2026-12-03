@@ -2043,7 +2043,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         Some("talk_toggle") => to_voice(app, &json!({ "cmd": "toggle" })),
         // Roamies is answering or speaking: the wake word waits, so it can't wake itself.
         Some("wake_hold") => to_voice(app, &json!({ "cmd": "wake_hold", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
-        // Full-duplex Live Call mode (Ctrl+Alt tap starts call; Ctrl+Shift+D closes it; raw 16 kHz PCM streams directly to sidecar).
+        // Full-duplex Live Call mode (Ctrl+Alt tap starts call; Ctrl+Alt+D closes it; raw 16 kHz PCM streams directly to sidecar).
         Some("call_toggle_mode") => to_voice(app, &json!({ "cmd": "call_toggle_mode", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
         Some("call_mode") => {
             let on = msg.get("on").and_then(Value::as_bool) == Some(true);
