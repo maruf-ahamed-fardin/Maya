@@ -277,14 +277,29 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Write latest.json for the in-app updater
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: showcase/tauri/sidecar/package-lock.json
+      - name: Build lightweight live bundle
+        run: |
+          npm --prefix showcase/tauri/sidecar ci
+          mkdir -p live-out
+          node scripts/pack-live.mjs --stage live-out/stage --zip live-out/maya-live.zip --manifest live-out/live-manifest.json
+      - name: Publish release and updater manifest
         env:
           GH_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then echo "No TAURI_SIGNING_PRIVATE_KEY configured; skipping latest.json updater manifest."; exit 0; fi
           VER=$(node -p "require('./showcase/tauri/src-tauri/tauri.conf.json').version")
           TAG="${GITHUB_REF_NAME}"; [[ "$TAG" == v* ]] || TAG="v$VER"
+          gh release upload "$TAG" live-out/maya-live.zip live-out/live-manifest.json --clobber
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret configured; skipping latest.json signed updater manifest, but publishing release $TAG."
+            gh release edit "$TAG" --draft=false --latest
+            exit 0
+          fi
           mkdir -p sigs && gh release download "$TAG" -p '*.sig' -D sigs
           # Download links go through the API (the updater asks for the file itself): GitHub's public release links
           # (github.com/…/releases/download/…) have timed out (504) for hours while the API kept working.

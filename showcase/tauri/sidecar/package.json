@@ -1,6 +1,7 @@
 {
   "name": "maya-sidekick",
-  "description": "The Maya agent: a Node sidecar for the Maya desktop app (based on Roamies by Ken Kai)",
+  "description": "The Maya agent: a Node sidecar for the Maya desktop app by Maruf Ahamed Fardin",
+  "author": "Maruf Ahamed Fardin",
   "private": true,
   "license": "AGPL-3.0-only",
   "repository": {
@@ -14,6 +15,7 @@
   },
   "scripts": {
     "build": "./bundle.sh",
+    "bundle": "node bundle.mjs",
     "test": "node test/run.mjs",
     "test:live": "node bench/memory.mjs"
   },

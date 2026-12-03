@@ -72,7 +72,10 @@ curl -fsSL https://raw.githubusercontent.com/maruf-ahamed-fardin/Maya/main/get.s
 1. Install and open **Maya** (`Maya` launches to the system tray / menu bar with zero paid subscription required).
 2. Create a free API key at [Google AI Studio](https://aistudio.google.com/apikey) and paste it in **Settings → Model**.
 3. Press **`Ctrl + Alt`** once to start a full-duplex **Live Call** (or say `"Maya ..."` / `"Hey Maya ..."` hands-free).
-4. **1-Click Signed Auto-Updates:** Future releases (`v0.1.1+`) update in-place directly from Maya's tray menu via **Install Update and Restart**.
+4. **1-Click Signed Auto-Updates:** Full releases update in-place directly from Maya's tray menu via **Install Update and Restart**.
+5. **Instant Live Updates (No `.exe` Download):** UI (`panel/`, `roamies/`, `onboarding/`) and AI sidecar updates sync in seconds without downloading or reinstalling the full `.exe`:
+   - From local repo: `.\scripts\update-live.ps1`
+   - From GitHub (lightweight live bundle, no `.exe`): `.\scripts\update-live.ps1 -Remote`
 
 ---
 
