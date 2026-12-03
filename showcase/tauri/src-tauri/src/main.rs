@@ -13,6 +13,7 @@ mod snapshot;
 mod tap;
 mod voice;
 
+use std::borrow::Cow;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
@@ -1195,8 +1196,8 @@ fn spawn_overlay_host(app: &AppHandle) -> tauri::Result<bool> {
     let dir = exe.parent().map(PathBuf::from).unwrap_or_default();
     let host = dir.join("roamies-overlay");
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(v) = std::env::var_os("ROAMIES_DIST") {
-        candidates.push(PathBuf::from(v));
+    if let Some(d) = live_dist_dir() {
+        candidates.push(d);
     }
     candidates.push(dir.join("../../../dist"));
     candidates.push(dir.join("dist"));
@@ -2127,9 +2128,122 @@ fn second_launch(app: &AppHandle, args: &[String]) {
     }
 }
 
+fn data_root() -> Option<PathBuf> {
+    let base = std::env::var_os("MAYA_DATA_DIR")
+        .or_else(|| std::env::var_os("ROAMIES_DATA_DIR"))
+        .or_else(|| std::env::var_os("HOME"))
+        .or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(PathBuf::from(base).join("Maya").join("Data"))
+}
+
+fn parse_semver(s: &str) -> Option<(u64, u64, u64)> {
+    let mut it = s.trim().trim_start_matches('v').split('.');
+    let maj = it.next()?.parse().ok()?;
+    let min = it.next()?.parse().ok()?;
+    let pat_raw = it.next()?;
+    let pat = pat_raw.split(['-', '+']).next()?.parse().ok()?;
+    Some((maj, min, pat))
+}
+
+fn live_version_is_current(base: Option<&str>, bin: &str) -> bool {
+    let Some(base_str) = base else { return true };
+    if let (Some(live_v), Some(bin_v)) = (parse_semver(base_str), parse_semver(bin)) {
+        return bin_v <= live_v;
+    }
+    true
+}
+
+pub(crate) fn live_dir_if_current() -> Option<PathBuf> {
+    let live = data_root()?.join("live");
+    if !live.is_dir() {
+        return None;
+    }
+    let base = std::fs::read_to_string(live.join("base-version.txt")).ok();
+    if !live_version_is_current(base.as_deref(), env!("CARGO_PKG_VERSION")) {
+        return None;
+    }
+    Some(live)
+}
+
+fn live_dist_dir() -> Option<PathBuf> {
+    if let Some(v) = std::env::var_os("MAYA_DIST").or_else(|| std::env::var_os("ROAMIES_DIST")) {
+        let p = PathBuf::from(v);
+        if p.join("desktop.html").is_file() {
+            return Some(p);
+        }
+    }
+    let d = live_dir_if_current()?.join("dist");
+    d.join("desktop.html").is_file().then_some(d)
+}
+
+fn safe_asset_rel_path(key: &str) -> Option<PathBuf> {
+    let trimmed = key.trim_start_matches('/');
+    if trimmed.is_empty() || trimmed.contains('\\') || trimmed.contains('\0') {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(':') {
+            return None;
+        }
+        out.push(seg);
+    }
+    Some(out)
+}
+
+struct EmptyAssets;
+
+impl<R: tauri::Runtime> tauri::Assets<R> for EmptyAssets {
+    fn get(&self, _: &tauri::utils::assets::AssetKey) -> Option<Cow<'_, [u8]>> {
+        None
+    }
+    fn iter(&self) -> Box<tauri::utils::assets::AssetsIter<'_>> {
+        Box::new(std::iter::empty())
+    }
+    fn csp_hashes(&self, _: &tauri::utils::assets::AssetKey) -> Box<dyn Iterator<Item = tauri::utils::assets::CspHash<'_>> + '_> {
+        Box::new(std::iter::empty())
+    }
+}
+
+/// Serves updated frontend files from ~/Maya/Data/live/dist (falling back to embedded exe assets).
+struct LiveAssets<R: tauri::Runtime> {
+    dir: PathBuf,
+    fallback: Box<dyn tauri::Assets<R>>,
+}
+
+impl<R: tauri::Runtime> tauri::Assets<R> for LiveAssets<R> {
+    fn setup(&self, app: &tauri::App<R>) {
+        self.fallback.setup(app);
+    }
+    fn get(&self, key: &tauri::utils::assets::AssetKey) -> Option<Cow<'_, [u8]>> {
+        if let Some(rel) = safe_asset_rel_path(key.as_ref()) {
+            let candidate = self.dir.join(rel);
+            if let Ok(meta) = std::fs::symlink_metadata(&candidate) {
+                if !meta.file_type().is_symlink() && meta.is_file() {
+                    if let Ok(bytes) = std::fs::read(&candidate) {
+                        return Some(Cow::Owned(bytes));
+                    }
+                }
+            }
+        }
+        self.fallback.get(key)
+    }
+    fn iter(&self) -> Box<tauri::utils::assets::AssetsIter<'_>> {
+        self.fallback.iter()
+    }
+    fn csp_hashes(&self, html_path: &tauri::utils::assets::AssetKey) -> Box<dyn Iterator<Item = tauri::utils::assets::CspHash<'_>> + '_> {
+        self.fallback.csp_hashes(html_path)
+    }
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     linux::init();
+    let mut context = tauri::generate_context!();
+    if let Some(dir) = live_dist_dir() {
+        let fallback = context.set_assets(Box::new(EmptyAssets));
+        context.set_assets(Box::new(LiveAssets { dir, fallback }));
+    }
     tauri::Builder::default()
         // Must be the first plugin. A second launch (say, straight from the DMG) quits and tells this one what it wanted.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -2199,7 +2313,7 @@ fn main() {
             spawn_sidecar(app.handle());
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to run Maya")
         .run(|_, e| {
             if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
@@ -2285,5 +2399,18 @@ mod tests {
         std::fs::create_dir_all(&fresh).unwrap();
         assert_eq!(log_path(&fresh, "sidekick-voice.log"), Some(fresh.join("Maya").join("Data").join("logs").join("sidekick-voice.log")), "a fresh install");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn live_asset_paths_reject_traversal_and_version_checks_work() {
+        assert_eq!(safe_asset_rel_path("/panel/index.html"), Some(PathBuf::from("panel").join("index.html")));
+        assert_eq!(safe_asset_rel_path("desktop.html"), Some(PathBuf::from("desktop.html")));
+        for bad in ["", "/", "../secret.txt", "/panel/../../etc/passwd", "a\\b", "C:/Windows/win.ini", "/a/\0/b"] {
+            assert_eq!(safe_asset_rel_path(bad), None, "rejects unsafe asset key: {bad}");
+        }
+        assert!(live_version_is_current(None, "0.1.1"));
+        assert!(live_version_is_current(Some("0.1.1"), "0.1.1"));
+        assert!(live_version_is_current(Some("0.1.2"), "0.1.1"));
+        assert!(!live_version_is_current(Some("0.1.1"), "0.1.2"));
     }
 }
