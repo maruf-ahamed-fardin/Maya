@@ -1696,7 +1696,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   if (notReady) { endLive('not ready'); return say(notReady, 'concerned'); }
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
-  holdWake(true);
+  if (!liveCall.on) holdWake(true);
   if (!intro && !text.startsWith('(')) activity.asked(text);
   menu();
   controller = new AbortController();
@@ -1805,7 +1805,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const nudge = !agentish && !intro && !news && !handoff ? delegateNote(text, crewNow(), config.delegate) : '';
     const toAgent = agentish ? `${stamped}\n(They asked for an agent: call send_agent.)` : nudge ? `${stamped}\n${nudge}` : stamped;
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because, fix: handoff.fix })}` : toAgent;
-    const sent = brief ? `${asked}\n(${brief.note})` : asked;
+    const liveTaskHint = suppressTts ? '\n(Live voice call desktop task: finish in the fewest tool calls and return 1 concise plain sentence. Do NOT call draw unless explicitly asked to draw, circle, or point; call open directly instead of running shell commands to locate apps.)' : '';
+    const sent = (brief ? `${asked}\n(${brief.note})` : asked) + liveTaskHint;
     // An area snap rides along as an image in the same message.
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     lastReply = ''; lastFailed = false; lastInput = null;
@@ -1932,8 +1933,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   } finally {
     watch?.stop();
     busy = false; turnVoice = null; turnImage = null;
-    if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
-    stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);
+    if (controller.signal.aborted && !liveCall.on) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
+    stir(); saidCap = setTimeout(() => { saidPending = false; if (!liveCall.on) holdWake(false); stir(); }, 90_000);
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
     // CapCut") on every later request, with their own tags queued behind it.
     for (const id of activity.stopped()) ui({ kind: 'agent', e: { type: 'tool_end', id, isError: true } });
