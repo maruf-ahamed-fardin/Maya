@@ -687,9 +687,9 @@
       slots[i - 1] ? effortRow(`backup${i}`, slots[i - 1]) : null);
     return el('div', { className: 'group' },
       el('div', { className: 'ghead' }, el('p', { className: 'wrap', textContent: 'Up to two, tried in order.' }),
-        on ? limits : null,
-        on && f.using ? el('p', { className: 'why', role: 'status', textContent: `Using ${modelName(f.using)} for now` }) : null),
-      toggle('Use backup models', 'Switch when a model hits its limit.', on, () => act('backups'), 'backups'),
+        limits.length ? limits : null,
+        f.using ? el('p', { className: 'why', role: 'status', textContent: `Using ${modelName(f.using)} for now` }) : null),
+      toggle('Use backup models', 'Switch when a model hits its limit (Gemini free-tier models also rotate automatically).', on, () => act('backups'), 'backups'),
       on ? row(1, 'First backup') : null,
       on ? row(2, 'Second backup') : null,
       on && chain ? el('p', { className: 'why wrap', textContent: chain }) : null);

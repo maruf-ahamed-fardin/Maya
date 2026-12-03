@@ -1,6 +1,6 @@
 // Usage limits (limits.mjs): spotting a limit, when it resets, and which model is free. Run: npm test
 import assert from 'node:assert/strict';
-import { COOLDOWN, becauseOf, createLimits, firstFree, isQuota, limitFrom, resetAt, untilWords } from '../limits.mjs';
+import { COOLDOWN, GEMINI_QUOTA_CHAIN, becauseOf, createLimits, firstFree, freeQuotaBackups, isModelScopedLimit, isQuota, limitFrom, resetAt, untilWords } from '../limits.mjs';
 
 const now = new Date(2026, 10, 16, 14, 30, 0).getTime(); // 2:30 pm, local
 const HOUR = 3600_000, MIN = 60_000;
@@ -136,5 +136,28 @@ assert.equal(untilWords(new Date(2026, 10, 16, 16, 10).getTime(), now), '4:10 pm
 assert.equal(untilWords(new Date(2026, 10, 16, 9, 5).getTime() + 24 * HOUR, now), 'tomorrow 9:05 am');
 assert.equal(untilWords(new Date(2026, 10, 16, 0, 0).getTime(), now), '12:00 am');
 assert.equal(untilWords(NaN, now), '');
+
+// Free-Tier Gemini Quota Shield: per-model limit scoping & same-provider rotation order
+assert.equal(isModelScopedLimit('gemini', 'limit'), true);
+assert.equal(isModelScopedLimit('gemini', 'busy'), true);
+assert.equal(isModelScopedLimit('gemini', 'auth'), false);
+assert.equal(isModelScopedLimit('gemini', 'credit'), false);
+assert.equal(isModelScopedLimit('openai', 'limit'), false);
+assert.equal(isModelScopedLimit('anthropic', 'missing'), true);
+
+{
+  const lim = createLimits({ now: () => now });
+  const m1 = { provider: 'gemini', model: 'gemini-3.8-flash', spec: 'gemini:gemini-3.8-flash', slot: 'default' };
+  const m2 = { provider: 'gemini', model: 'gemini-3.1-flash-lite', spec: 'gemini:gemini-3.1-flash-lite', slot: 'quota' };
+  const m3 = { provider: 'gemini', model: 'gemini-2.5-flash-lite', spec: 'gemini:gemini-2.5-flash-lite', slot: 'quota' };
+  lim.mark('gemini:gemini-3.8-flash', now + MIN, 'limit');
+  assert.equal(firstFree([m1, m2, m3], lim).pick, m2, 'per-model Gemini limit skips only limited model');
+  assert.ok(GEMINI_QUOTA_CHAIN.includes('gemini-3.1-flash-lite'));
+
+  const q = freeQuotaBackups('gemini', 'gemini-3.1-flash-lite', ['gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite']);
+  assert.deepEqual(q.map((x) => x.model), ['gemini-2.5-flash-lite', 'gemini-3.8-flash']);
+  assert.ok(q.every((x) => x.slot === 'quota'));
+  assert.deepEqual(freeQuotaBackups('openai', 'gpt-6-luna', ['gpt-6-luna', 'gpt-6.1-sol']), []);
+}
 
 console.log('limits tests: passed');
