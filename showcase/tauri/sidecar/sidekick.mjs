@@ -52,7 +52,7 @@ import { SLOTS, geminiNoThinkOptions, isSetting, resolveEffort } from './effort.
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES, fishVoiceId } from './fish.mjs';
 import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_PITCH, GEMINI_VOICES } from './gemini.mjs';
-import { GeminiLiveCall, GeminiLiveClient, canUseFastLive, liveSystemPrompt } from './geminilive.mjs';
+import { GeminiLiveCall, GeminiLiveClient, canUseFastLive, liveSystemPrompt, wantsCallEnd } from './geminilive.mjs';
 import { STRICTNESS, StreamingVoiceGate, deleteVoiceprint, enrollVoiceprint, loadVoiceprint, saveVoiceprint } from './voiceprint.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
@@ -339,7 +339,10 @@ async function startLiveCall() {
       ui({ kind: 'speech', stop: true });
       liveCall.speechId = `lc${Date.now()}`;
     },
-    onInputText: (delta) => { liveCall.inText += delta; },
+    onInputText: (delta) => {
+      liveCall.inText += delta;
+      if (liveCall.on && wantsCallEnd(liveCall.inText)) stopLiveCall('voice_cmd');
+    },
     onOutputText: (delta) => { liveCall.outText += delta; },
     onTurnComplete: () => {
       if (!liveCall.on) return;
@@ -543,8 +546,8 @@ const saveKeys = (k) => { config.keys = { ...k, write: k.write ?? 'off' }; saveC
 const sendKeys = () => send({ type: 'keybinds', ...keys(), write: HOTKEYS_OK ? keys().write : undefined });
 // How to talk, in a sentence: hold the keys, or on Wayland (where no app can watch the keyboard) press the shortcut
 // they bound to `roamies --talk`, which starts listening and sends on a second press or a pause.
-const talkHow = () => (HOTKEYS_OK ? `Hold ${talkWords().replace('+', ' and ')}` : 'Press your talk shortcut');
-const talkHowLong = () => (HOTKEYS_OK ? `${talkHow()} while you talk` : 'Press your talk shortcut, talk, then press it again (or just pause)');
+const talkHow = () => (HOTKEYS_OK ? (config.callToggle !== false ? `Press ${talkWords()}` : `Hold ${talkWords().replace('+', ' and ')}`) : 'Press your talk shortcut');
+const talkHowLong = () => (HOTKEYS_OK ? (config.callToggle !== false ? `Press ${talkWords()} once to start Live Call, and press again (or Ctrl+Shift+X) to end it` : `${talkHow()} while you talk`) : 'Press your talk shortcut, talk, then press it again (or just pause)');
 const MAC = process.platform === 'darwin';
 // The capsule (notch.js in the overlay) on every desktop; its notch style only with a notched screen (macOS, notch_screen).
 // 'off' keeps me beside the cursor.
@@ -2711,9 +2714,11 @@ const startVoiceDownload = () => {
 const PRIVACY = { microphone: 'Privacy_Microphone', speech: 'Privacy_SpeechRecognition' };
 // The mics the voice helper last listed (asked whenever the panel opens), and the pick sent to it ('' is automatic).
 let mics = { list: [], auto: '' };
+let holdListenAt = 0;
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
+  if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'hold') holdListenAt = Date.now();
   // Live conversation: a take the wake word started begins one (when it's switched on); a listen after a reply that
   // ends with no words ends it (they went quiet, or pressed Esc).
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'wake') startLive('wake');
@@ -2749,7 +2754,16 @@ function onVoice(m) {
       if (m.reason === 'failed' && m.message) problem('hearing', `no_input failed: ${m.message}`);
       say(micTrouble(process.platform, m.reason), 'concerned');
     }
-    else if (m.code === 'nothing_heard') say(m.spoke ? "I heard you but couldn't make out the words. Try again a little closer to the mic?" : `I didn't hear anything. ${talkHowLong()}.`, 'concerned');
+    else if (m.code === 'nothing_heard') {
+      // With callToggle on, a casual 0.3-1.2s silent Ctrl+Alt press on older helpers fell into push-to-talk instead of
+      // starting Live Call: convert it straight into Live Call rather than nagging "Hold Ctrl and Alt while you talk".
+      if (config.callToggle !== false && !m.spoke && !liveCall.on && !liveCall.starting && Date.now() - holdListenAt < 1800) {
+        holdListenAt = 0;
+        toggleLiveCall();
+        return;
+      }
+      say(m.spoke ? "I heard you but couldn't make out the words. Try again a little closer to the mic?" : `I didn't hear anything. ${talkHowLong()}.`, 'concerned');
+    }
     else if (m.code === 'dictation_off') {
       say('This version of macOS needs Dictation on for me to hear you. Turn it on in the Keyboard settings I just opened.', 'concerned');
       openUrl('x-apple.systempreferences:com.apple.Keyboard-Settings.extension');
