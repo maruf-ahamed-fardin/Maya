@@ -4,6 +4,7 @@
 (() => {
   const R = window.Roamie;
   const LEAD = 0.12; // cushion before a reply's first chunk, so the next chunk is never late
+  const LIVE_LEAD = 0.04; // ultra-low 40 ms cushion for native real-time Gemini Live PCM streaming
   // Linux (WebKitGTK, #80): a chunk that comes just after the audio ran out (a stream in bursts, or an audio clock
   // running ahead over Bluetooth) restarts it behind a cushion that doubles each time, so the rest join up. Longer
   // pauses (a tool running) don't count; it eases back after a reply with none late. Elsewhere it stays LEAD.
@@ -59,10 +60,10 @@
     const b = pcm(m.pcm, m.rate || 44100), s = a.createBufferSource();
     s.buffer = b; s.connect(out);
     const now = a.currentTime;
-    // A new reply fades in over 30 ms (a replaced reply's tail never plays at full level).
-    if (!live.length) { out.gain.cancelScheduledValues(now); out.gain.setValueAtTime(0, now); out.gain.linearRampToValueAtTime(1, now + 0.03); }
+    // A new reply fades in quickly (15 ms for live voice, 30 ms for batch TTS) so replaced tails never click.
+    if (!live.length) { out.gain.cancelScheduledValues(now); out.gain.setValueAtTime(0, now); out.gain.linearRampToValueAtTime(1, now + (m.live ? 0.015 : 0.03)); }
     const gap = endAt ? now - endAt : 0; // > 0: what was queued has already played out
-    let cushion = LEAD;
+    let cushion = m.live ? LIVE_LEAD : LEAD;
     if (ADAPT && gap > 0 && gap < JITTER) { late = true; lead = Math.min(MAX_LEAD, lead * 2); cushion = lead; }
     const at = Math.max(endAt, now + cushion);
     s.start(at); endAt = at + b.duration; secs += b.duration; sched.push([at, b.duration]);

@@ -146,7 +146,7 @@ enum Phase {
     Call,
 }
 
-const CALL_CHUNK: usize = 1280; // 80 ms @ 16 kHz mono
+const CALL_CHUNK: usize = 640; // 40 ms @ 16 kHz mono for lowest input packetization & barge-in latency
 
 fn b64_encode(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -164,12 +164,12 @@ fn b64_encode(bytes: &[u8]) -> String {
 const TAP_LIMIT: f64 = 0.25;
 // A release must last this long to count, so one glitchy frame of key state can't end a session.
 const RELEASE_DEBOUNCE: f64 = 0.09;
-const PAUSE_ENDS: f64 = 0.85;
+const PAUSE_ENDS: f64 = 0.65;
 const MAX_SESSION: f64 = 60.0;
 // Keep the mic open a moment after release so a word said while letting go isn't clipped.
-const TAIL: f64 = 0.15;
+const TAIL: f64 = 0.10;
 const FINAL_TIMEOUT: f64 = 30.0;
-const READ_EVERY: f64 = 0.5;
+const READ_EVERY: f64 = 0.35;
 // Parakeet makes up words ("Thank you.") from silence, so a take is only read once the mic heard a voice:
 // about -49 dBFS, above room noise and below quiet speech.
 const SPEECH_LEVEL: f64 = 0.15;
@@ -178,13 +178,13 @@ const SPEECH_LEVEL: f64 = 0.15;
 const VOICE_ONSET: f64 = 0.15;
 // Hands-free, a take also ends once this much more sound came in without new words: steady noise or a voice in the
 // background can keep the level up, but it doesn't keep adding to what was said (#64).
-const STALE_ENDS: f64 = 2.8;
+const STALE_ENDS: f64 = 2.2;
 // Wake listening keeps this much sound while nobody talks, and starts what's said this far before the voice was heard.
 const WAKE_KEEP: f64 = 0.5;
 const WAKE_PREROLL: f64 = 0.3;
 // Something said is read once for the phrase: at its first pause, or this long after it started (the phrase has to
 // come first, so a longer read wouldn't find it anyway). Tuned snappy for "Maya ..." wake commands.
-const WAKE_PAUSE: f64 = 0.42;
+const WAKE_PAUSE: f64 = 0.35;
 const WAKE_LONGEST: f64 = 2.5;
 const WAKE_COOLDOWN: f64 = 0.8;
 
@@ -466,13 +466,8 @@ impl Voice {
                 }
             }
             Phase::Call => {
-                // Pressing the talk chord again cleanly ends the live call (emit only call_toggle so the sidecar
-                // doesn't receive call_state(false) + call_toggle and immediately restart the call).
-                if chord && !prev && !self.blocked {
-                    self.blocked = true;
-                    self.stop_call_inner(false);
-                    emit(json!({ "type": "call_toggle" }));
-                }
+                // Live Call is closed by the dedicated Ctrl+Alt+D global shortcut (or Esc / pill), so holding
+                // Ctrl+Alt to press Ctrl+Alt+D never races with or leaks 'D' into the front app.
             }
             Phase::Finishing => {}
         }
@@ -771,6 +766,8 @@ impl Voice {
         self.stop_audio();
         self.buf.lock().unwrap().clear();
         self.phase = Phase::Idle;
+        // Block re-arming until held modifiers are released (e.g. Ctrl+Alt still held right after Ctrl+Alt+D).
+        self.blocked = true;
         self.wake_cooldown_until = self.now() + WAKE_COOLDOWN;
         log("call: stopped");
         if emit_state {
@@ -1456,10 +1453,17 @@ mod tests {
         v.handle(Ev::Cmd(json!({ "cmd": "call_mode", "on": true })));
         assert_eq!(v.phase, Phase::Call);
         assert!(v.source.is_some());
-        // Tap 2: pressing chord cleanly ends Phase::Call without holding.
+        // Holding Ctrl+Alt during Phase::Call (start of Ctrl+Alt+D) does not prematurely drop the call.
         v.tick_keys(t0 + 0.5, keys::Held { mods: v.chord, altgr: false });
+        assert_eq!(v.phase, Phase::Call);
+        assert!(v.source.is_some());
+        // Ctrl+Alt+D global hotkey tells sidecar -> call_mode: false ends Phase::Call and blocks re-arming while keys are still held.
+        v.handle(Ev::Cmd(json!({ "cmd": "call_mode", "on": false })));
         assert_eq!(v.phase, Phase::Idle);
         assert!(v.source.is_none());
+        assert!(v.blocked);
+        v.tick_keys(t0 + 0.55, keys::Held { mods: v.chord, altgr: false });
+        assert_eq!(v.phase, Phase::Idle, "still-held Ctrl+Alt from Ctrl+Alt+D must not re-arm");
         let _ = std::fs::remove_file(wav);
     }
 }

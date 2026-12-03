@@ -332,7 +332,7 @@ async function startLiveCall() {
     },
     onAudio: (pcm, rate) => {
       if (!liveCall.on) return;
-      ui({ kind: 'speech', id: liveCall.speechId, rate, pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') });
+      ui({ kind: 'speech', id: liveCall.speechId, rate, live: true, pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') });
     },
     onInterrupted: () => {
       if (!liveCall.on) return;
@@ -1723,7 +1723,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
           system: livePromptForFast(),
           text,
           signal: controller.signal,
-          onAudio: (pcm, rate) => ui({ kind: 'speech', id: liveSpeechId, rate: Math.round(rate * GEMINI_PITCH), pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') }),
+          onAudio: (pcm, rate) => ui({ kind: 'speech', id: liveSpeechId, rate: Math.round(rate * GEMINI_PITCH), live: true, pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') }),
           onText: (delta) => { fastReply += delta; ui({ kind: 'agent', e: { type: 'text', text: delta } }); },
         });
         if (res.ok) {

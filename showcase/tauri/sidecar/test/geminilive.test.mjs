@@ -251,8 +251,8 @@ function makeHarness() {
   assert.deepEqual(setup.setup.inputAudioTranscription, {});
   assert.deepEqual(setup.setup.outputAudioTranscription, {});
   assert.equal(setup.setup.realtimeInputConfig.activityHandling, 'START_OF_ACTIVITY_INTERRUPTS');
-  assert.equal(setup.setup.realtimeInputConfig.automaticActivityDetection.prefixPaddingMs, 80);
-  assert.equal(setup.setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 300);
+  assert.equal(setup.setup.realtimeInputConfig.automaticActivityDetection.prefixPaddingMs, 60);
+  assert.equal(setup.setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 200);
   assert.deepEqual(setup.setup.tools, [DESKTOP_TASK_TOOL]);
 
   const { FakeWS, sockets } = makeHarness();

@@ -751,7 +751,7 @@ final class Voice {
     private static let tapLimit = 0.25
     // A release must last this long to count, so one glitchy frame of key state can't end a session.
     private static let releaseDebounce = 0.09
-    private static let pauseEnds = 0.85
+    private static let pauseEnds = 0.65
     private static let wordsEnd = 2.5 // hands-free: no new words for this long ends it, even with background sound
     private static let maxSession = 60.0
     private static let wakeRecycle = 30.0 // a fresh wake recogniser this often, so memory stays bounded
@@ -856,7 +856,6 @@ final class Voice {
             else if best.isEmpty && now - listenAt > nothingWait { end("nothing heard"); cancel() }
             else if now - listenAt > Self.maxSession { end("max length"); finish() }
         case .call:
-            if chord && !prevChord && !blocked { blocked = true; stopCall(emitState: false); emit(["type": "call_toggle"]); return }
             flushCallPcm()
         case .finishing:
             break
@@ -910,13 +909,14 @@ final class Voice {
         callEngine = nil
         callLock.lock(); callSamples.removeAll(); callLock.unlock()
         phase = .idle
+        blocked = true
         wakeCooldownUntil = uptime() + Self.wakeCooldown
         log("call: stopped")
         if emitState { emit(["type": "call_state", "on": false]) }
     }
 
     private func flushCallPcm() {
-        let chunkSize = 1280
+        let chunkSize = 640
         while true {
             callLock.lock()
             guard callSamples.count >= chunkSize else { callLock.unlock(); break }
@@ -994,7 +994,7 @@ final class Voice {
         if shown { emit(["type": "state", "state": "processing"]) }
         guard let r = rec, !failed else { stopAudio(); endedVia = "failed"; finalize(); return }
         // Keep the mic open a moment after release so a word said while letting go isn't clipped.
-        let tail = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
+        let tail = Timer(timeInterval: 0.10, repeats: false) { [weak self] _ in
             guard let self, self.phase == .finishing, self.rec === r else { return }
             self.stopAudio()
             r.end()
