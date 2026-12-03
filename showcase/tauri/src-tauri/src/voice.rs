@@ -11,6 +11,7 @@ static SUMMON_ID: AtomicU32 = AtomicU32::new(0);
 /// Id of the registered "ask about an area" hotkey.
 static SNAP_ID: AtomicU32 = AtomicU32::new(0);
 static LIST_ID: AtomicU32 = AtomicU32::new(0);
+static SELECTION_ID: AtomicU32 = AtomicU32::new(0);
 /// Id of the Esc hotkey, held only while the Roamie is on screen (0 when it isn't).
 static ESC_ID: AtomicU32 = AtomicU32::new(0);
 /// Id of the Ctrl+Shift+X hotkey to close Live Call, held only while Live Call is active (0 otherwise).
@@ -18,7 +19,7 @@ static CALL_CLOSE_ID: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
     // The hotkey manager must live on the main thread; it also owns the current show/hide hotkey.
-    static HOTKEYS: RefCell<Option<(global_hotkey::GlobalHotKeyManager, [Option<global_hotkey::hotkey::HotKey>; 3])>> = const { RefCell::new(None) };
+    static HOTKEYS: RefCell<Option<(global_hotkey::GlobalHotKeyManager, [Option<global_hotkey::hotkey::HotKey>; 4])>> = const { RefCell::new(None) };
     // The overlays that have the Roamie (or its card, or its ask field) on screen right now.
     static ESC_UP: RefCell<std::collections::HashSet<String>> = RefCell::new(std::collections::HashSet::new());
 }
@@ -136,7 +137,7 @@ fn cancel_voice(app: &AppHandle) {
 pub(crate) fn init_hotkeys(app: &AppHandle) {
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
     match GlobalHotKeyManager::new() {
-        Ok(m) => HOTKEYS.with(|h| *h.borrow_mut() = Some((m, [None, None, None]))),
+        Ok(m) => HOTKEYS.with(|h| *h.borrow_mut() = Some((m, [None, None, None, None]))),
         Err(e) => return eprintln!("hotkeys unavailable: {e}"),
     }
     let app = app.clone();
@@ -147,6 +148,7 @@ pub(crate) fn init_hotkeys(app: &AppHandle) {
         let summon = e.id() == SUMMON_ID.load(Ordering::Relaxed);
         let snap = e.id() == SNAP_ID.load(Ordering::Relaxed);
         let list = e.id() == LIST_ID.load(Ordering::Relaxed);
+        let selection = e.id() == SELECTION_ID.load(Ordering::Relaxed);
         let esc = e.id() != 0 && e.id() == ESC_ID.load(Ordering::Relaxed);
         let call_close = e.id() != 0 && e.id() == CALL_CLOSE_ID.load(Ordering::Relaxed);
         if call_close {
@@ -167,7 +169,7 @@ pub(crate) fn init_hotkeys(app: &AppHandle) {
             });
             return;
         }
-        if !summon && !snap && !list {
+        if !summon && !snap && !list && !selection {
             return;
         }
         let app2 = app.clone();
@@ -178,6 +180,8 @@ pub(crate) fn init_hotkeys(app: &AppHandle) {
                 to_overlays(&app2, &json!({ "kind": "summon" }));
             } else if list {
                 to_sidecar(&app2, &json!({ "type": "show_list" }));
+            } else if selection {
+                to_sidecar(&app2, &json!({ "type": "selection_ask" }));
             } else {
                 to_sidecar(&app2, &json!({ "type": "snap" }));
             }
@@ -185,12 +189,12 @@ pub(crate) fn init_hotkeys(app: &AppHandle) {
     }));
 }
 
-/// Swaps one global shortcut (0 = show/hide, 1 = ask about an area, 2 = show the list). On failure (bad format, or
+/// Swaps one global shortcut (0 = show/hide, 1 = ask about an area, 2 = show the list, 3 = ask about selection). On failure (bad format, or
 /// another app owns it) the old one stays.
 pub(crate) fn set_hotkey(slot: usize, accel: &str) -> Result<(), String> {
     use global_hotkey::hotkey::HotKey;
     let new: HotKey = accel.parse().map_err(|e| format!("{e}"))?;
-    let id_slot = [&SUMMON_ID, &SNAP_ID, &LIST_ID][slot];
+    let id_slot = [&SUMMON_ID, &SNAP_ID, &LIST_ID, &SELECTION_ID][slot];
     HOTKEYS.with(|h| {
         let mut h = h.borrow_mut();
         let Some((manager, keys)) = h.as_mut() else { return Err("hotkeys unavailable".to_string()) };
@@ -352,6 +356,7 @@ fn handle_voice(app: &AppHandle, msg: Value) {
         Some("call_toggle") => to_sidecar(app, &json!({ "type": "call_toggle" })),
         Some("call_state") => to_sidecar(app, &json!({ "type": "call_state", "on": msg.get("on") })),
         Some("call_pcm") => to_sidecar(app, &json!({ "type": "call_pcm", "pcm": msg.get("pcm"), "rms": msg.get("rms") })),
+        Some("ptt_audio") => to_sidecar(app, &json!({ "type": "ptt_audio", "wav": msg.get("wav"), "fallback": msg.get("fallback"), "area": msg.get("area"), "ms": msg.get("ms") })),
         _ => {}
     }
 }

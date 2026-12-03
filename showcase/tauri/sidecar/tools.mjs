@@ -296,6 +296,81 @@ export const copyText = (text, askShell) => (LINUX ? askShell({ type: 'clipboard
   p.stdin?.end(String(text));
 }));
 
+export const MAX_SELECTION_CHARS = 12000;
+
+/** Reads plain text currently on the OS clipboard; returns '' when empty or unreadable. */
+export function readClipboardText(platform = process.platform, exec = execFile) {
+  const run = (cmd, args) => new Promise((res) => {
+    exec(cmd, args, { timeout: 4000, windowsHide: true, encoding: 'utf8', maxBuffer: 1024 * 1024 }, (err, stdout) => res(err ? null : String(stdout ?? '')));
+  });
+  if (platform === 'darwin') return run('pbpaste', []).then((s) => s ?? '');
+  if (platform === 'win32') {
+    return run('powershell', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; $t=Get-Clipboard -Raw; if ($null -ne $t) { [Console]::Out.Write($t) }']).then((s) => s ?? '');
+  }
+  return run('wl-paste', ['--no-newline']).then((s) => (s != null ? s : run('xclip', ['-o', '-selection', 'clipboard']).then((x) => (x != null ? x : run('xsel', ['-ob']).then((y) => y ?? '')))));
+}
+
+/** Simulates Cmd+C / Ctrl+C to copy whatever text is highlighted in the active window. */
+export function sendCopyKey(platform = process.platform, exec = execFile) {
+  const run = (cmd, args) => new Promise((res) => {
+    exec(cmd, args, { timeout: 2500, windowsHide: true }, (err) => res(!err));
+  });
+  if (platform === 'darwin') return run('osascript', ['-e', 'tell application "System Events" to keystroke "c" using command down']);
+  if (platform === 'win32') {
+    const ps = "$sig='[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk,byte bScan,uint dwFlags,UIntPtr dwExtraInfo);'; $k=Add-Type -MemberDefinition $sig -Name K -Namespace U -PassThru; $k::keybd_event(0x10,0,2,[UIntPtr]::Zero); $k::keybd_event(0x12,0,2,[UIntPtr]::Zero); $k::keybd_event(0x11,0,0,[UIntPtr]::Zero); $k::keybd_event(0x43,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 15; $k::keybd_event(0x43,0,2,[UIntPtr]::Zero); $k::keybd_event(0x11,0,2,[UIntPtr]::Zero)";
+    return run('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps]);
+  }
+  return run('xdotool', ['key', '--clearmodifiers', 'ctrl+c']);
+}
+
+const trimSelection = (raw) => {
+  const full = String(raw ?? '').replace(/\r\n/g, '\n');
+  const trimmed = full.trim();
+  if (!trimmed) return { text: '', truncated: false };
+  const truncated = full.length > MAX_SELECTION_CHARS;
+  return { text: truncated ? full.slice(0, MAX_SELECTION_CHARS) : full, truncated };
+};
+
+/**
+ * Grabs highlighted text from the focused app (saving and restoring the user's prior clipboard whenever a new
+ * selection was copied), or falls back cleanly to non-empty text already sitting on the clipboard.
+ */
+export async function grabSelectedText({
+  askShell,
+  copyShortcut = true,
+  platform = process.platform,
+  readClip = () => readClipboardText(platform),
+  writeClip = (t) => copyText(t, askShell),
+  triggerCopy = () => sendCopyKey(platform),
+  wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+} = {}) {
+  const before = await readClip().catch(() => '');
+  let after = before;
+  let copied = false;
+  if (copyShortcut) {
+    const sent = await triggerCopy().catch(() => false);
+    if (sent) {
+      await wait(90);
+      const next = await readClip().catch(() => '');
+      if (next && next !== before) {
+        after = next;
+        copied = true;
+      }
+    }
+  }
+  const { text, truncated } = trimSelection(copied ? after : before);
+  let restored = false;
+  if (copied && before !== undefined && before !== null) {
+    restored = await writeClip(before).catch(() => false);
+  }
+  return {
+    text,
+    truncated,
+    source: !text ? 'none' : copied ? 'selection' : 'clipboard',
+    restored,
+  };
+}
+
 // askShell: Linux asks the app itself for screenshots and copying ({type:'screenshot'|'clipboard', …} → its answer).
 /** GG Coder's side search for the sign-in in use, so a search's result pages never fill the main model's context: Claude
  *  Code's WebSearch on a Claude sign-in ({ cc, cwd }), Anthropic's server search on an Anthropic key ({ apiKey, baseUrl }),
@@ -887,6 +962,16 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       parameters: z.object({ target: z.string().optional() }), execute: screenshot,
     },
     {
+      name: 'read_selection',
+      description: 'Read currently highlighted/selected text in the front app (or text copied on the clipboard) WITHOUT taking a screenshot. Ideal when the user says "eta fix koro", "Bangla te bujhao", "translate this", "summarize this error", or asks about selected text/code.',
+      parameters: z.object({ copy_first: z.boolean().optional() }),
+      execute: async ({ copy_first = true } = {}) => {
+        const res = await grabSelectedText({ askShell, copyShortcut: copy_first });
+        if (!res.text) return 'No text is currently selected or on the clipboard.';
+        return `[From ${res.source}${res.truncated ? `, trimmed to ${MAX_SELECTION_CHARS} chars` : ''}]\n${res.text}`;
+      },
+    },
+    {
       name: 'pin_avatar',
       description: "Keep the Roamie in one place on the screen instead of letting it follow the cursor and roam: 'stay in the top right' means {corner:'top-right'}. corner: top-left, top-right, bottom-left, bottom-right or center (add margin for the gap from the edge, default 14). Or put it anywhere with x and y in screen pixels. release: true frees it to follow the cursor again. It stays pinned until moved or released, including across restarts.",
       parameters: z.object({
@@ -1390,5 +1475,5 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
-  return { tools, hands, whereNow, frontNow, frontBounds, captureLiveFrame, ink: inkEvents, nextTurn: () => ++turn };
+  return { tools, hands, whereNow, frontNow, frontBounds, captureLiveFrame, grabSelection: (opts) => grabSelectedText({ askShell, ...opts }), ink: inkEvents, nextTurn: () => ++turn };
 }

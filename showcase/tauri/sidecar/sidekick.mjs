@@ -53,6 +53,7 @@ import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES, fishVoiceId } from './fish.mjs';
 import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_PITCH, GEMINI_VOICES } from './gemini.mjs';
 import { GeminiLiveCall, GeminiLiveClient, canUseFastLive, liveSystemPrompt, wantsCallEnd } from './geminilive.mjs';
+import { GROQ_STT_KEY_URL, STT_LANGS, checkGroqKey, transcribeWithGroq } from './stt.mjs';
 import { STRICTNESS, StreamingVoiceGate, deleteVoiceprint, enrollVoiceprint, loadVoiceprint, saveVoiceprint } from './voiceprint.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
@@ -123,8 +124,8 @@ const FAST = { anthropic: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gem
 // ---------- config ----------
 // On Windows, Ctrl+Alt is AltGr on many keyboards (Ctrl+Alt+S types "ś" in Polish), so it uses Ctrl+Shift.
 const DEFAULT_KEYS = process.platform === 'win32'
-  ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
-  : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL' };
+  ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL', selection: 'Control+Shift+KeyE' }
+  : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL', selection: 'Control+Alt+KeyE' };
 const DEFAULTS = {
   provider: 'gemini', model: 'gemini-3.1-flash-lite', sound: true, allowActions: false, skipAllow: false, voice: true,
   secondBrain: null, // personal notes folder (secondbrain.mjs): '~/Notes' or { root, raw, context, research, projects, agents }
@@ -142,6 +143,9 @@ const DEFAULTS = {
   onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: true, liveVoice: true, liveFast: true, callToggle: true, callCaptions: true, voiceprintOn: false, voiceprintStrictness: 'balanced', setupVersion: 0, size: 'default', look: 'maya', introDone: false,
   replies: 'voice', // 'voice': spoken (with Gemini, Fish Audio or VoiceStudio) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
+  sttEngine: 'local', // 'local' (Parakeet) or 'groq' (Whisper Large-v3-Turbo for Bangla/Banglish PTT & Wake)
+  sttLang: 'auto', // 'auto' (Bangla + Banglish + English), 'bn', or 'en'
+  groqSttKeySaved: false,
   tts: 'gemini', // which one speaks: 'gemini' (free AI Studio key), 'fish' (Fish Audio) or 'voicestudio' (local)
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
   studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
@@ -531,6 +535,45 @@ async function useTts(id, key) {
   if (speech.provider === id) speech.setKey(key);
 }
 aimSpeaker(tts().id);
+let groqSttKind = false;
+const sttLangId = () => (STT_LANGS.some(([id]) => id === config.sttLang) ? config.sttLang : 'auto');
+const sttCloudOn = () => !MAC && config.sttEngine === 'groq' && !!groqSttKind;
+async function groqKey() {
+  const own = LINUX && !config.groqSttKeySaved ? null : await secrets.get('groq-stt');
+  if (own) return [own, 'own'];
+  const shared = await auth.resolveApiKey('groq').then((c) => c?.accessToken || null).catch(() => null);
+  return shared ? [shared, 'shared'] : [null, false];
+}
+async function refreshGroqSttKey() {
+  groqSttKind = (await groqKey().catch(() => [null, false]))[1];
+  voiceConfig();
+  return groqSttKind;
+}
+async function groqKeyLogin({ given = null, note = null } = {}) {
+  const say = note ? (text, mood, p) => { sayOut(text, mood); note(text, mood === 'concerned', p); } : sayOut;
+  const key = (given ?? (await ask({ prompt: 'Paste your free Groq API key (from console.groq.com/keys)', placeholder: 'gsk_…', mask: true })))?.trim();
+  if (!key) return note?.('Paste your Groq API key first.', true);
+  if (!/^[\x21-\x7e]{8,512}$/.test(key)) return say("That doesn't look like a Groq API key. Copy it again from console.groq.com/keys.", 'concerned');
+  const check = await checkGroqKey(key);
+  if (!check.ok && check.reason === 'key') return say("That Groq key didn't work. Copy it again from console.groq.com/keys.", 'concerned');
+  try { await secrets.set('groq-stt', key); config.groqSttKeySaved = true; } catch (e) {
+    const p = problem('key', e, { store: KEY_STORE });
+    return say(p.text, 'concerned', p);
+  }
+  groqSttKind = 'own';
+  config.sttEngine = 'groq';
+  saveConfig(); voiceConfig(); menu();
+  say(check.ok ? 'Groq Whisper is ready for fast Bangla & Banglish speech.' : 'Groq key saved (couldn’t verify online right now, will use it when online).', 'happy');
+}
+async function removeGroqKey() {
+  try { await secrets.delete('groq-stt'); } catch { return say(`I couldn't remove the Groq key${MAC ? ' from your Keychain' : LINUX ? ' from your keyring' : ''}. Try again in a moment.`, 'concerned'); }
+  config.groqSttKeySaved = false;
+  groqSttKind = (await groqKey().catch(() => [null, false]))[1];
+  if (!groqSttKind && config.sttEngine === 'groq') config.sttEngine = 'local';
+  saveConfig(); voiceConfig(); menu();
+  say(groqSttKind === 'shared' ? "Groq STT key removed. I'll use the Groq key from the Model page." : 'Groq STT key removed. Using Local Parakeet.', 'happy');
+}
+
 // Read once, and again later if the keychain couldn't be read yet (locked at login, or its prompt unanswered): before,
 // one failed read left spoken replies off until the app restarted.
 const voiceKeysLoaded = retryLoad(async () => {
@@ -540,6 +583,8 @@ const voiceKeysLoaded = retryLoad(async () => {
     ttsKeys[t.id] = kind;
     if (k && t === tts() && !speech.on) speech.setKey(k);
   }
+  groqSttKind = (await groqKey().catch(() => [null, false]))[1];
+  voiceConfig();
   menu();
 }, { onError: (e) => console.error('voice key', e.message) });
 
@@ -581,10 +626,10 @@ function applyKeys(m) {
     }
     next.write = m.write === 'off' ? null : m.write;
   }
-  for (const which of ['summon', 'snap', 'list']) {
+  for (const which of ['summon', 'snap', 'list', 'selection']) {
     if (m[which] === undefined) continue;
     if (!validSummon(m[which])) return 'Use at least one of Control, Option or Command, plus a key.';
-    if (['summon', 'snap', 'list'].some((o) => o !== which && m[which] === next[o])) return 'That shortcut is already used for something else here.';
+    if (['summon', 'snap', 'list', 'selection'].some((o) => o !== which && m[which] === next[o])) return 'That shortcut is already used for something else here.';
     next[which] = m[which];
   }
   keysBefore = now;
@@ -628,7 +673,7 @@ const PANEL = LINUX ? 'the panel (Open Panel… in my tray icon\'s menu, or open
 // What the shortcuts are on Wayland: whatever keys they bound to these commands in their desktop's settings.
 // ROAMIES_LAUNCH: how this copy is started (the app says: plain roamies for a package, the AppImage's path for one).
 const LAUNCH = process.env.MAYA_LAUNCH || process.env.ROAMIES_LAUNCH || 'maya';
-const BIND = Object.fromEntries(['summon', 'talk', 'ask', 'list', 'panel'].map((k) => [k, `${LAUNCH} --${k}`]));
+const BIND = Object.fromEntries(['summon', 'talk', 'ask', 'list', 'selection', 'panel'].map((k) => [k, `${LAUNCH} --${k}`]));
 
 const auth = openAuth();
 // OpenRouter's and OpenCode's full model lists (gg-core ships only a few of each), cached next to the sessions.
@@ -897,7 +942,7 @@ const userName = (() => {
 // ---------- tools ----------
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
 let turnVoice = null;
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, captureLiveFrame, ink, nextTurn } = createTools({
+const { tools, hands, whereNow, frontNow: frontData, frontBounds, captureLiveFrame, grabSelection, ink, nextTurn } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ui, ask, openUrl, userName,
@@ -1110,7 +1155,7 @@ const livePrompt = (context = '') => {
   const turn = `Live state (current as of this moment):
 ${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
-- Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Roamies app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
+- Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.selection} (ask about selection), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}; ask about selection ${keyWords(keys().selection)}` : ''}. Selected text or copied errors can also be read directly with read_selection without taking a screenshot.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Roamies app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
 ${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${facts.length} most relevant of ${total})` : ''}:\n${facts.map((f) => `- ${f.id}: ${f.text}`).join('\n')}` : `You don't know anything lasting about ${userName} yet.`}${working ? `\n${working}` : ''}${scheduled ? `\nScheduled jobs (update_job changes them):\n${scheduled}` : ''}${learned ? `\nSkills you've learned (use_skill reads the steps):\n${learned}` : ''}`;
   return { turn, memory };
@@ -2622,6 +2667,7 @@ function menu() {
     { id: 'ask', label: `Ask ${lookName()}…`, enabled: !busy },
     ...(VOICE_OK && config.voice ? [{ id: 'call_toggle', label: liveCall.on || liveCall.starting ? 'End Live Call' : `Start Live Call${HOTKEYS_OK ? ` (${talkWords()})` : ''}` }] : []),
     ...(SNAP_OK ? [{ id: 'snap', label: 'Ask About an Area…', accel: keys().snap }] : []),
+    { id: 'selection', label: 'Ask About Selection…', ...(HOTKEYS_OK ? { accel: keys().selection } : {}), enabled: !busy },
     { id: 'stop', label: 'Stop', enabled: busy },
     { id: 'diagnostics', label: 'Save Diagnostics…', enabled: !diagnosing },
     ...(update.available ? [{ sep: true }, { id: 'install_update', label: update.page ? `Get Roamies ${update.available}…` : update.installing ? `Installing ${update.available}…` : `Install Update ${update.available} and Restart`, enabled: !update.installing }] : []),
@@ -2661,7 +2707,7 @@ function panelState() {
     // The Shortcuts page: the talk pairs, and the other shortcuts as people on this computer say them.
     shortcuts: HOTKEYS_OK ? {
       talk: VOICE_OK ? { value: sortMods(keys().talk).join('+'), pairs: talkChords(process.platform).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
-      keys: ['summon', ...(SNAP_OK ? ['snap'] : []), 'list'].map((w) => ({ id: w, words: keyWords(keys()[w]) })),
+      keys: ['summon', ...(SNAP_OK ? ['snap'] : []), 'list', 'selection'].map((w) => ({ id: w, words: keyWords(keys()[w]) })),
     } : null,
     // The Shortcuts page's type-to-ask pick: the pairs talk isn't using, or off.
     writeKeys: HOTKEYS_OK ? { value: keys().write ? sortMods(keys().write).join('+') : 'off',
@@ -2718,6 +2764,14 @@ function panelState() {
       consistency: voiceprintProfile?.consistency ?? null,
     },
     studio: tts().local ? studioState() : null,
+    stt: !MAC ? {
+      engine: config.sttEngine === 'groq' ? 'groq' : 'local',
+      lang: sttLangId(),
+      langs: STT_LANGS,
+      hasKey: !!groqSttKind,
+      shared: groqSttKind === 'shared',
+      link: GROQ_STT_KEY_URL,
+    } : null,
     voice: VOICE_OK ? {
       on: !!config.voice, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, studioSpeak: config.studioSpeak === 'full' || config.studioSpeak === 'medium' ? config.studioSpeak : 'short', keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, autoListen: !!config.autoListen, liveVoice: !!config.liveVoice, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
       // The mic picker: what the voice helper lists, the pick ('' is automatic) and the mic automatic uses now.
@@ -2740,6 +2794,7 @@ const speechLangId = () => (SPEECH_LANGS.includes(config.speechLang) ? config.sp
 let langInfo = null; // what the voice helper settled on for it: { id, engine, online }
 const voiceConfig = () => {
   send({ type: 'voice_config', enabled: VOICE_OK && config.voice && voiceReady(), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, callToggle: config.callToggle !== false, wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto', ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
+  send({ type: 'stt_mode', cloud: sttCloudOn() });
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
   send({ type: 'pill', on: notchMode() === 'off' });
 };
@@ -2846,6 +2901,7 @@ async function onCli(action) {
   logLine('cli', { action });
   if (action === 'list') return showList({ seconds: 20, toggle: true });
   if (action === 'ask') return onMenu('ask');
+  if (action === 'selection') return selectionAsk();
   if (action !== 'talk' || !VOICE_OK) return;
   if (!config.voice) return say(`Voice is off. Switch it on on the Listening page in ${PANEL}.`, 'happy');
   if (!voiceReady()) return startVoiceDownload();
@@ -2968,7 +3024,7 @@ async function onMenu(id, via) {
   else if (id.startsWith('talk:') && HOTKEYS_OK) keysFromPanel({ talk: id.slice(5).split('+') });
   else if (id.startsWith('shortcut:') && HOTKEYS_OK) {
     const [, which, accel] = id.split(':');
-    if (['summon', 'snap', 'list'].includes(which)) keysFromPanel({ [which]: accel });
+    if (['summon', 'snap', 'list', 'selection'].includes(which)) keysFromPanel({ [which]: accel });
   } else if (id.startsWith('login:')) oauthLogin(id.slice(6));
   else if (id.startsWith('key:')) apiKeyLogin(id.slice(4));
   else if (id.startsWith('signout:')) signOut(id.slice(8));
@@ -3108,6 +3164,16 @@ async function onMenu(id, via) {
   else if (id === 'setup') send({ type: 'onboarding' });
   else if (id === 'intro') send({ type: 'onboarding', mode: 'chat' });
   else if (id === 'snap') areaSnap();
+  else if (id === 'selection') selectionAsk();
+  else if (id === 'stt:local' || id === 'stt:groq') {
+    config.sttEngine = id === 'stt:groq' ? 'groq' : 'local';
+    if (config.sttEngine === 'groq' && !groqSttKind) groqSttKind = (await groqKey().catch(() => [null, false]))[1];
+    saveConfig(); voiceConfig(); menu();
+  }
+  else if (id.startsWith('sttlang:') && STT_LANGS.some(([c]) => c === id.slice(8))) {
+    config.sttLang = id.slice(8); saveConfig(); menu();
+  }
+  else if (id === 'groqkey_remove') await removeGroqKey();
   else if (id === 'list') showList({ seconds: 20 });
   else if (id.startsWith('mic:') && VOICE_OK) { config.mic = id.slice(4, 304); saveConfig(); micPick(); menu(); }
   else if (id === 'mutetalk') { config.muteWhileTalking = config.muteWhileTalking === false; saveConfig(); voiceConfig(); menu(); }
@@ -3184,6 +3250,62 @@ function takeSnap() {
   const s = snap; snap = null;
   for (const [id, resolve] of pending) { ui({ kind: 'cancel_ask', id }); resolve(null); pending.delete(id); }
   return s.image;
+}
+
+let selectingText = false;
+async function selectionAsk() {
+  if (selectingText) return;
+  selectingText = true;
+  try {
+    const res = await grabSelection({ copyShortcut: true });
+    if (!res.text) {
+      say("I didn't find highlighted text or text on the clipboard. Select some text or copy an error first, then try again.", 'concerned');
+      return;
+    }
+    const preview = res.text.replace(/\s+/g, ' ').trim().slice(0, 56);
+    const q = await ask({ placeholder: `Selected (${res.source}): “${preview}${res.text.length > 56 ? '…' : ''}” — ask (Enter = explain/fix)` });
+    if (q === null) return;
+    const req = q.trim() || 'Explain what this is (if it is code or an error, explain what is wrong and how to fix it; reply concisely in my language).';
+    const note = res.truncated ? `Selected text was truncated to ${res.text.length} chars.` : '';
+    enqueue(`[Selected text (${res.source})]\n\`\`\`\n${res.text}\n\`\`\`\n\n${req}`, { interrupt: true, note });
+  } catch (e) {
+    say(`Couldn't read the selected text: ${String(e?.message ?? e)}`, 'concerned');
+  } finally {
+    selectingText = false;
+  }
+}
+
+// Reads raw WAV audio captured by voice-win when Groq Whisper STT is enabled, with automatic Parakeet fallback.
+async function onPttAudio(m) {
+  const [apiKey] = await groqKey().catch(() => [null, false]);
+  const fallback = String(m.fallback ?? '').trim();
+  const cleanupArea = () => { if (m.area?.file) fs.unlink(m.area.file).catch(() => {}); };
+  if (!apiKey) {
+    if (fallback) {
+      ui({ kind: 'voice', type: 'partial', text: fallback });
+      onVoice({ type: 'voice', text: fallback, area: m.area, ms: m.ms, via: 'parakeet-fallback' });
+      return;
+    }
+    cleanupArea();
+    say('Groq Whisper needs a free Groq API key (Listening → Speech-to-Text).', 'concerned');
+    return;
+  }
+  const wav = Buffer.from(m.wav, 'base64');
+  const res = await transcribeWithGroq({ wav, apiKey, language: sttLangId() });
+  if (res.ok && res.text) {
+    ui({ kind: 'voice', type: 'partial', text: res.text });
+    onVoice({ type: 'voice', text: res.text, area: m.area, ms: res.ms ?? m.ms, via: 'groq-whisper' });
+    return;
+  }
+  logLine('groq_stt_fallback', { status: res.status ?? 0, error: String(res.error ?? '').slice(0, 80), hadFallback: !!fallback });
+  if (fallback) {
+    ui({ kind: 'voice', type: 'partial', text: fallback });
+    onVoice({ type: 'voice', text: fallback, area: m.area, ms: m.ms, via: 'parakeet-fallback' });
+    return;
+  }
+  cleanupArea();
+  if (res.authError) say('Your Groq API key was rejected. Check it under Listening → Speech-to-Text.', 'concerned');
+  else say("I couldn't transcribe that audio right now. Try speaking again or switch Speech-to-Text to Local Parakeet.", 'concerned');
 }
 
 // ---------- getting to know them (a step of the setup guide, or the guide opened from the menu) ----------
@@ -3332,7 +3454,7 @@ async function onGuide(m) {
     ob({ kind: 'keys', keys: keys(), ...(error ? { error } : {}) });
   } else if (m.type === 'keybind_error') {
     // The OS refused the new show/hide shortcut (another app owns it): put the old one back.
-    if (keysBefore && ['summon', 'snap', 'list'].includes(m.which)) saveKeys({ ...keys(), [m.which]: keysBefore[m.which] });
+    if (keysBefore && ['summon', 'snap', 'list', 'selection'].includes(m.which)) saveKeys({ ...keys(), [m.which]: keysBefore[m.which] });
     ob({ kind: 'keys', keys: keys(), error: 'Another app already uses that shortcut. Try a different one.' });
     panelNote('Another app already uses that shortcut. Try a different one.', true);
   } else if (m.type === 'ob_done') {
@@ -3345,7 +3467,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
   if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
-  else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); }
+  else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), refreshGroqSttKey(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
   else if (m.type === 'panel_closed') { panelOpen = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
@@ -3358,6 +3480,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
   } else if (m.type === 'panel_fishvoice' && typeof m.id === 'string') setFishVoice(m.id.slice(0, 300));
   else if ((m.type === 'panel_fishkey' || m.type === 'panel_geminikey') && typeof m.key === 'string') voiceKeyLogin({ provider: m.type === 'panel_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
+  else if (m.type === 'panel_groqkey' && typeof m.key === 'string') groqKeyLogin({ given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('groq stt key', e));
   else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
@@ -3385,6 +3508,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
   }
   else if (m.type === 'snap') areaSnap();
+  else if (m.type === 'selection_ask') selectionAsk().catch((e) => console.error('selection_ask', e));
+  else if (m.type === 'ptt_audio' && typeof m.wav === 'string') onPttAudio(m).catch((e) => console.error('ptt_audio', e));
   else if (m.type === 'write_tap') onWriteTap();
   else if (m.type === 'auto_listen') {
     // Still the latest reply, nothing running since, and still switched on: listen once, hands-free.

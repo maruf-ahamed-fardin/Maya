@@ -368,6 +368,7 @@
             title: state.voice?.keys ? `Tap ${state.voice.keys} once to start, tap again to end` : 'Real-time hands-free voice call' }) : null,
           btn('Show list', () => act('list', true), { k: 'list' }),
           state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
+          btn('Ask about selection', () => act('selection', true), { k: 'selection', disabled: state.busy, title: 'Read highlighted text or clipboard without taking a screenshot' }),
           state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
           mac ? null : btn(`Show ${state.name}`, () => act('show', true), { k: 'show' }))),
       state.recentActivity === false ? null : recentList(),
@@ -944,7 +945,35 @@
   }
   // Wayland: the commands to bind to keys in the desktop's settings (no app may hold its own shortcuts there).
   // A command shows only after copying it failed, so it can be copied by hand.
-  const BIND_ROWS = [['talk', 'Talk to me'], ['summon', 'Show or hide me'], ['ask', 'Ask me'], ['list', 'Your list'], ['panel', 'This panel']];
+  const BIND_ROWS = [['talk', 'Talk to me'], ['summon', 'Show or hide me'], ['ask', 'Ask me'], ['list', 'Your list'], ['selection', 'Ask about selection'], ['panel', 'This panel']];
+  function sttRows() {
+    const s = state.stt;
+    if (!s) return [];
+    const K = 'groq';
+    const hasKey = !!s.hasKey;
+    return [
+      el('div', { className: 'reveal', 'data-anim': 'stt-engine' },
+        el('p', { className: 'sub', textContent: 'Speech-to-Text' }),
+        picks('Speech-to-Text', [['local', 'Local Parakeet'], ['groq', 'Groq Whisper (~250ms Bangla/Banglish)']], s.engine || 'local', (x) => {
+          if (x === 'groq' && !hasKey) { ui.key = K; note('Add a free Groq API key from console.groq.com/keys for Bangla/Banglish Push-to-Talk.'); }
+          act(`stt:${x}`);
+        }, 'stt', {
+          local: 'Runs on your computer with NVIDIA Parakeet (fast, private, best for English).',
+          groq: 'Optional free Groq Whisper Large-v3-Turbo (~250 ms) for Bangla, Banglish & English Push-to-Talk.',
+        })),
+      s.engine === 'groq' && s.langs?.length ? el('div', { className: 'reveal', 'data-anim': 'stt-lang' },
+        el('p', { className: 'sub', textContent: 'Spoken language (Groq)' }),
+        el('span', { className: 'px field select' },
+          el('select', { 'aria-label': 'Groq Whisper language', 'data-k': 'sttlang', on: { change: (e) => act(`sttlang:${e.target.value}`) } },
+            s.langs.map(([code, label]) => el('option', { value: code, textContent: label, selected: code === s.lang }))))) : null,
+      el('div', { className: 'setting' },
+        el('span', {}, 'Groq STT key', el('small', { textContent: s.shared ? 'Shared with the Model page' : hasKey ? `Saved in ${where()}` : 'Free at console.groq.com/keys (optional)' })),
+        el('span', { className: 'row-btns' },
+          link(ui.key === K ? 'Cancel' : s.shared ? 'Use another' : hasKey ? 'Change' : 'Add', () => toggleKey(K), { k: `addkey:${K}`, aria: hasKey ? 'Change Groq API key' : 'Add Groq API key' }),
+          hasKey && !s.shared && ui.key !== K ? armed('Remove', 'Confirm', 'groqkey-remove', 'groqkey_remove', 'Remove Groq STT key') : null)),
+      keyForm(K, 'Groq', (key) => send({ type: 'panel_groqkey', key })),
+    ];
+  }
   // Talking to me, and when the mic opens without a key.
   function listeningPage() {
     const v = state.voice;
@@ -960,6 +989,7 @@
         v.download && v.download.status !== 'downloading' ? el('div', { className: 'links' }, link(v.download.status === 'error' ? 'Retry the download' : `Download (${v.download.size})`, () => act('voicedl'), { k: 'voicedl' })) : null,
         toggle('Press Ctrl+Alt for Live Call', v.keys ? `Press ${v.keys} once to start Live Call (no holding); press ${v.keys} again, Ctrl+Shift+X, or say “end call” to stop.` : 'Start or stop Live Call with one press, Ctrl+Shift+X, or by saying “end call”.', state.callToggle !== false, () => act('calltoggle'), 'calltoggle'),
         toggle('Live Call captions', 'Show a mini subtitle strip of what you and Maya say during Live Call.', state.callCaptions !== false, () => act('call_captions'), 'callcaptions'),
+        ...sttRows(),
         micPicker(v),
         ...voiceprintRows(),
         v.mac ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,
@@ -977,7 +1007,7 @@
           link('Change', () => act('wakename'), { k: 'wakename', aria: 'Change the wake word name' })) : null))];
   }
   // The keys that work from anywhere. On Wayland no app may hold its own, so it lists the commands to bind instead.
-  const SHORTCUT_LABELS = { summon: 'Show or hide me', snap: 'Ask about an area', list: 'Your list' };
+  const SHORTCUT_LABELS = { summon: 'Show or hide me', snap: 'Ask about an area', list: 'Your list', selection: 'Ask about selection' };
   function shortcutsPage() {
     const b = state.bind, sc = state.shortcuts, w = state.writeKeys;
     if (b) {
