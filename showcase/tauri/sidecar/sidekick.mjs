@@ -25,7 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
-  addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
+  addCommitment, addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
@@ -66,7 +66,8 @@ import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, 
 import { detailsText, explain } from './errors.mjs';
 import { aboutRoamies } from './about.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
-import { createMcp, createMcpTools } from './mcp.mjs';
+import { MCP_PRESETS, buildPresetConfig, createMcp, createMcpTools } from './mcp.mjs';
+import { PAIR_TTL_MS, createTelegramBridge, generatePairCode, searchBrainNotes, verifyTelegramToken } from './telegram.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillIndex } from './skills.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
 import { lookLine, lookSeen } from './looknote.mjs';
@@ -155,6 +156,7 @@ const DEFAULTS = {
   geminiVoices: {}, // look → the Gemini voice it speaks in, where picked in the setup guide or the panel (else GEMINI_LOOK_VOICES)
   geminiModel: GEMINI_MODEL, // Flash Lite (quick, cheaper) or Flash (studio quality)
   avatarPin: null, // where the user pinned the Roamie: {corner, x, y, margin}, or null to follow the cursor
+  telegramOn: false, telegramChatId: '', telegramBotUser: '', telegramKeySaved: false,
 };
 const LINUX = process.platform === 'linux';
 // Linux: "x11" or "wayland" (the app says which). Wayland keeps apps from seeing the pointer over other apps and
@@ -627,6 +629,8 @@ const voiceKeysLoaded = retryLoad(async () => {
     if (k && t === tts() && !speech.on) speech.setKey(k);
   }
   groqSttKind = (await groqKey().catch(() => [null, false]))[1];
+  telegramHasToken = !!(await telegramToken().catch(() => null));
+  if (config.telegramOn && telegramHasToken) startTelegramBridge().catch(() => {});
   voiceConfig();
   menu();
 }, { onError: (e) => console.error('voice key', e.message) });
@@ -1044,6 +1048,117 @@ tools.push(...createMcpTools({
   trusted: (server) => !!config.mcpTrustAll || config.mcpTrust?.[server] === 'always',
   keyStore: MAC ? 'Keychain' : LINUX ? 'keyring' : 'Windows key store',
 }));
+
+async function connectMcpPreset(id, value = '') {
+  try {
+    const cfg = buildPresetConfig(id, { value, home: HOME });
+    if (mcp.has(cfg.name)) return panelNote(`${cfg.name} is already connected.`);
+    if (cfg.requiresActions && !config.allowActions) {
+      panelNote('Turn on "Allow file edits and commands" on the General page to run local MCP servers.', true);
+      return;
+    }
+    panelNote(`Connecting ${cfg.name}…`);
+    let r = await mcp.add(cfg);
+    if (r?.requiresAuth) {
+      say(`Opening ${cfg.name}'s sign-in in your browser.`, 'happy');
+      r = await mcp.login(cfg.name, (u) => openUrl(u));
+    }
+    if (r?.ok) {
+      panelNote(`Connected ${cfg.name} (${r.tools.length} tools).`);
+      say(`${cfg.name} is connected!`, 'happy');
+    } else {
+      panelNote(`${cfg.name}: ${r?.error ?? 'needs setup on Connections tab.'}`, true);
+    }
+    menu();
+  } catch (e) {
+    panelNote(String(e?.message ?? e), true);
+  }
+}
+
+let telegramBridge = null, telegramHasToken = false, telegramPairCode = '', telegramPairExpiresAt = 0, telegramError = null;
+async function telegramToken() {
+  return LINUX && !config.telegramKeySaved ? null : await secrets.get('telegram-bot');
+}
+async function startTelegramBridge() {
+  telegramBridge?.stop();
+  telegramBridge = null;
+  if (!config.telegramOn) { panel(); return; }
+  const token = await telegramToken().catch(() => null);
+  telegramHasToken = !!token;
+  if (!token) { panel(); return; }
+  telegramError = null;
+  const code = telegramPairCode && Date.now() < telegramPairExpiresAt ? telegramPairCode : '';
+  telegramBridge = createTelegramBridge({
+    token,
+    allowedChatId: config.telegramChatId || '',
+    pairCode: code,
+    pairExpiresAt: telegramPairExpiresAt,
+    log: (kind, data) => logLine(kind, data),
+    onPaired: async (chatId, user) => {
+      config.telegramChatId = String(chatId);
+      telegramPairCode = '';
+      telegramPairExpiresAt = 0;
+      saveConfig();
+      menu();
+      say(`Telegram remote paired${user ? ` (@${user})` : ''}! You can message your bot from your phone.`, 'happy');
+    },
+    onError: (msg) => {
+      telegramError = String(msg);
+      panel();
+    },
+    handlers: {
+      status: async () => {
+        const current = getModel(config.model);
+        const focusLineText = focusBlock ? ` · Focus: ${Math.max(1, Math.round((focusBlock.until - Date.now()) / 60_000))}m left` : '';
+        return `Maya ${VERSION}\nModel: ${current?.name ?? config.model ?? 'None'} · ${busy ? 'Working' : 'Ready'}${focusLineText}\nOpen reminders: ${openCommitments().length}`;
+      },
+      list: async () => {
+        const items = openCommitments();
+        if (!items.length) return 'No open reminders or commitments.';
+        return items.slice(0, 15).map((c) => `- ${c.text}${c.due ? ` (${fmtWhen(c.due)})` : ''}`).join('\n');
+      },
+      remind: async (text) => {
+        const c = await addCommitment(text, null);
+        menu();
+        scheduleReminders();
+        syncSoon();
+        return `Saved reminder: ${c.text}`;
+      },
+      brain: async (q) => {
+        const facts = pickFacts(q, 5).map((f) => `- [Fact] ${f.text}`);
+        const notes = (await searchBrainNotes(brainDir(), q)).map((n) => `- [${n.file}] ${n.snippet}`);
+        const tasks = openCommitments().filter((c) => c.text.toLowerCase().includes(q.toLowerCase())).slice(0, 4).map((c) => `- [Reminder] ${c.text}`);
+        const all = [...facts, ...notes, ...tasks];
+        return all.length ? all.join('\n') : 'No matching memories, notes, or reminders found.';
+      },
+      agents: async () => agents.liveText() || 'No background agents running.',
+    },
+  });
+  telegramBridge.start();
+  panel();
+}
+async function telegramKeyLogin({ given = null, note = null } = {}) {
+  const sayMsg = note ? (text, mood, p) => { sayOut(text, mood); note(text, mood === 'concerned', p); } : sayOut;
+  const key = String(given ?? '').trim();
+  if (!key) return note?.('Paste your Telegram bot token from @BotFather first.', true);
+  const res = await verifyTelegramToken(key);
+  if (!res.ok) return sayMsg(res.error || 'Could not verify Telegram bot token.', 'concerned');
+  try { await secrets.set('telegram-bot', key); config.telegramKeySaved = true; } catch (e) {
+    const p = problem('key', e, { store: KEY_STORE });
+    return sayMsg(p.text, 'concerned', p);
+  }
+  telegramHasToken = true;
+  config.telegramBotUser = res.username;
+  config.telegramOn = true;
+  if (!config.telegramChatId) {
+    telegramPairCode = generatePairCode();
+    telegramPairExpiresAt = Date.now() + PAIR_TTL_MS;
+  }
+  saveConfig();
+  await startTelegramBridge();
+  menu();
+  note?.(config.telegramChatId ? `Telegram bot @${res.username} connected.` : `Connected @${res.username}. Send "/pair ${telegramPairCode}" to your bot on Telegram.`);
+}
 // Linux: the desktop in one round trip, instead of list_windows plus a few window_control calls.
 if (process.platform === 'linux' && HANDS_OK) tools.push({
   name: 'desktop_snapshot',
@@ -2872,6 +2987,17 @@ function panelState() {
     facts: listFacts().slice().reverse().map((f) => ({ id: f.id, text: f.text })),
     jobs: listJobs().map(jobRow),
     connections: mcp.status().map((x) => ({ ...x, trust: config.mcpTrust?.[x.name] === 'always' ? 'always' : 'ask' })),
+    mcpPresets: MCP_PRESETS.map((p) => ({
+      id: p.id, label: p.label, description: p.description, remote: !!p.url,
+      needsInput: p.keyLabel || p.argLabel || null, mask: !!(p.secretHeader || p.secretEnvKey),
+      oauth: !!p.oauth, connected: mcp.has(p.id), keyUrl: p.keyUrl ?? null,
+    })),
+    telegram: {
+      on: !!config.telegramOn, hasToken: !!telegramHasToken, botUser: config.telegramBotUser || '',
+      paired: !!config.telegramChatId,
+      pairCode: telegramPairCode && Date.now() < telegramPairExpiresAt ? telegramPairCode : '',
+      running: !!telegramBridge?.running(), error: telegramError,
+    },
     trustAll: !!config.mcpTrustAll,
     skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description })), learnSkills: config.learnSkills !== false,
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
@@ -3240,6 +3366,42 @@ async function onMenu(id, via) {
     menu();
   }
   else if (id === 'askconnect') await typeToAsk({ value: 'Connect my ' });
+  else if (id.startsWith('mcp:preset:')) await connectMcpPreset(id.slice(11));
+  else if (id === 'telegram:toggle') {
+    config.telegramOn = !config.telegramOn;
+    saveConfig();
+    if (config.telegramOn) await startTelegramBridge();
+    else { telegramBridge?.stop(); telegramBridge = null; panel(); }
+    menu();
+  }
+  else if (id === 'telegram:pair') {
+    telegramPairCode = generatePairCode();
+    telegramPairExpiresAt = Date.now() + PAIR_TTL_MS;
+    if (!config.telegramOn) { config.telegramOn = true; saveConfig(); }
+    if (telegramBridge) { telegramBridge.setPairing(telegramPairCode, PAIR_TTL_MS); panel(); }
+    else await startTelegramBridge();
+    panelNote(`Send "/pair ${telegramPairCode}" to @${config.telegramBotUser || 'your bot'} within 10 minutes.`);
+  }
+  else if (id === 'telegram:unpair') {
+    config.telegramChatId = '';
+    telegramPairCode = generatePairCode();
+    telegramPairExpiresAt = Date.now() + PAIR_TTL_MS;
+    telegramBridge?.unpair();
+    telegramBridge?.setPairing(telegramPairCode, PAIR_TTL_MS);
+    saveConfig();
+    menu();
+    panelNote(`Chat unpaired. Send "/pair ${telegramPairCode}" from the new chat to link.`);
+  }
+  else if (id === 'telegram:remove') {
+    telegramBridge?.stop();
+    telegramBridge = null;
+    await secrets.delete('telegram-bot').catch(() => {});
+    telegramHasToken = false; telegramPairCode = ''; telegramPairExpiresAt = 0; telegramError = null;
+    config.telegramKeySaved = false; config.telegramChatId = ''; config.telegramBotUser = ''; config.telegramOn = false;
+    saveConfig();
+    menu();
+    panelNote('Telegram bot token removed.');
+  }
   else if (id === 'recentactivity') { config.recentActivity = config.recentActivity === false; saveConfig(); if (!config.recentActivity) activity.clear(); menu(); }
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
   else if (id === 'morningbrief') { config.morningBrief = !config.morningBrief; saveConfig(); menu(); }
@@ -3636,6 +3798,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (m.type === 'panel_fishvoice' && typeof m.id === 'string') setFishVoice(m.id.slice(0, 300));
   else if ((m.type === 'panel_fishkey' || m.type === 'panel_geminikey') && typeof m.key === 'string') voiceKeyLogin({ provider: m.type === 'panel_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
   else if (m.type === 'panel_groqkey' && typeof m.key === 'string') groqKeyLogin({ given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('groq stt key', e));
+  else if (m.type === 'panel_mcp_preset' && typeof m.id === 'string') connectMcpPreset(m.id, String(m.value ?? '').slice(0, 1000)).catch((e) => console.error('mcp preset', e));
+  else if (m.type === 'panel_telegramkey' && typeof m.key === 'string') telegramKeyLogin({ given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('telegram key', e));
   else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
@@ -3718,6 +3882,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   // The app quit (or is restarting for an update): save a reply still running, let the last saves land, never hang.
   if (busy) syncSession();
   agents.stopAll();
+  telegramBridge?.stop();
   mcp.dispose();
   closeSpare();
   Promise.race([flushWrites(), new Promise((r) => setTimeout(r, 3000))]).finally(() => process.exit(0));

@@ -1078,6 +1078,54 @@
   // connecting, and take any key in the chat input); here they're switched off, signed in to or removed.
   const CONN_STATE = { connected: (x) => `Connected · ${x.toolCount} tool${x.toolCount === 1 ? '' : 's'}`, 'needs-login': () => 'Needs sign-in', 'needs-key': (x) => `Needs a key${x.error ? ` (${x.error.replace(/^needs /, '')})` : ''}`,
     error: (x) => `Not working: ${x.error ?? 'no answer'}`, off: () => 'Off', connecting: () => 'Connecting…', idle: () => 'Not connected yet' };
+  function presetInputForm(p) {
+    const K = `preset-${p.id}`;
+    const input = el('input', { type: p.mask ? 'password' : 'text', id: `key-${K}`, autocomplete: 'off', spellcheck: false, placeholder: p.needsInput, 'aria-label': p.needsInput, maxLength: 1000 });
+    const save = () => { const v = input.value.trim(); if (!v) return input.focus(); send({ type: 'panel_mcp_preset', id: p.id, value: v }); input.value = ''; closeKey(); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') { e.stopPropagation(); closeKey(); } });
+    return el('div', { className: 'keyform', hidden: ui.key !== K, 'data-anim': `key-${K}` }, el('span', { className: 'px field' }, input), btn('Connect', save, { k: `save:${K}` }));
+  }
+  function presetsGroup() {
+    const presets = state.mcpPresets ?? [];
+    if (!presets.length) return null;
+    return group('1-Click Presets', 'Pre-configured connections for your daily tools — secrets stay encrypted.', null,
+      presets.map((p) => {
+        const K = `preset-${p.id}`;
+        return [
+          el('div', { className: 'setting' },
+            el('span', {}, p.label, el('small', { className: 'wrap', textContent: p.description })),
+            el('span', { className: 'row-btns' },
+              p.connected ? el('span', { className: 'why', textContent: 'Connected' })
+                : p.needsInput ? link(ui.key === K ? 'Cancel' : 'Connect', () => toggleKey(K), { k: `addkey:${K}`, aria: `Connect ${p.label}` })
+                  : link('Connect', () => act(`mcp:preset:${p.id}`, true), { k: `preset:${p.id}`, aria: `Connect ${p.label}` }))),
+          p.needsInput && !p.connected ? presetInputForm(p) : null,
+        ];
+      }).flat());
+  }
+  function telegramGroup() {
+    const tg = state.telegram;
+    if (!tg) return null;
+    const K = 'telegram';
+    const pairHint = tg.paired
+      ? `Locked to your Telegram chat${tg.botUser ? ` (@${tg.botUser})` : ''}.`
+      : tg.pairCode
+        ? `Send “/pair ${tg.pairCode}” to @${tg.botUser || 'your_bot'} within 10 min.`
+        : tg.hasToken
+          ? 'Click New code, then send /pair CODE from your phone.'
+          : 'Create a free bot via @BotFather on Telegram and paste its token here.';
+    return group('Mobile Remote (Telegram Bot)', 'Free local bot bridge locked strictly to your Telegram chat for reminders & Second Brain search.', null,
+      toggle('Private Telegram bridge', tg.running ? `Polling active${tg.botUser ? ` · @${tg.botUser}` : ''}` : 'Runs locally inside Maya with zero hosting cost.', !!tg.on, () => act('telegram:toggle'), 'telegram_toggle'),
+      el('div', { className: 'setting' },
+        el('span', {}, 'Bot token', el('small', { textContent: tg.hasToken ? `Saved in ${where()}${tg.botUser ? ` · @${tg.botUser}` : ''}` : 'Get one free from @BotFather' })),
+        el('span', { className: 'row-btns' },
+          link(ui.key === K ? 'Cancel' : tg.hasToken ? 'Change' : 'Add', () => toggleKey(K), { k: `addkey:${K}`, aria: tg.hasToken ? 'Change Telegram bot token' : 'Add Telegram bot token' }),
+          tg.hasToken && ui.key !== K ? armed('Remove', 'Confirm', 'telegram-remove', 'telegram:remove', 'Remove Telegram bot token and unlink chat') : null)),
+      keyForm(K, 'Telegram Bot Token', (key) => send({ type: 'panel_telegramkey', key })),
+      tg.hasToken ? el('div', { className: 'setting' },
+        el('span', {}, 'Chat pairing', el('small', { className: tg.error ? 'late wrap' : 'wrap', textContent: tg.error ? tg.error : pairHint })),
+        el('span', { className: 'row-btns' },
+          !tg.paired ? link('New code', () => act('telegram:pair'), { k: 'telegram_pair' }) : armed('Unpair', 'Confirm', 'telegram-unpair', 'telegram:unpair', 'Unpair Telegram chat'))) : null);
+  }
   function connectionsTab() {
     const list = state.connections ?? [];
     const { box, nav } = paged('connections', list, (x) => {
@@ -1106,7 +1154,9 @@
       body: [
         group(null, 'Apps like Linear and Notion I can use for you.', null,
           toggle('Allow every connection', 'No asking first. Deleting, sending or paying still asks.', !!state.trustAll, () => act('mcp:trustall'), 'trustall')),
+        presetsGroup(),
         el('div', { className: 'group paged' }, box),
+        telegramGroup(),
       ],
       foot: foot(btn('Connect an app', () => act('askconnect', true), { k: 'askconnect' }), nav),
     };
