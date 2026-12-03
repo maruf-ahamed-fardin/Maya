@@ -47,7 +47,7 @@
     callPill.hidden = true;
     Object.assign(callPill.style, {
       position: 'fixed', top: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: '9999',
-      display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '7px 14px', borderRadius: '999px',
+      display: 'none', alignItems: 'center', gap: '8px', padding: '7px 14px', borderRadius: '999px',
       border: '1px solid rgba(94, 240, 212, 0.55)', background: 'rgba(8, 22, 26, 0.88)', color: '#e6fffb',
       fontFamily: '"Martian Mono", monospace', fontSize: '12px', fontWeight: '600', letterSpacing: '0.02em',
       boxShadow: '0 6px 24px rgba(0, 0, 0, 0.35), 0 0 18px rgba(45, 212, 191, 0.28)', cursor: 'pointer',
@@ -62,6 +62,7 @@
     liveCallOn = !!m.on;
     const p = ensureCallPill();
     p.hidden = !liveCallOn;
+    p.style.display = liveCallOn ? 'inline-flex' : 'none';
     if (!liveCallOn) return;
     const tag = m.status === 'connecting' ? 'CONNECTING…'
       : m.status === 'blocked' ? 'OTHER VOICE IGNORED'
@@ -655,7 +656,7 @@
       setCallPill(m);
       if (changed) {
         Roamie.sfx?.play(m.on ? 'listen' : 'tick');
-        if (m.on) { Roamie.voiceOut?.warm(); getAgent()?.show({ summoned: true }); }
+        if (m.on) { Roamie.voiceOut?.warm?.(); getAgent()?.show({ summoned: true }); }
       }
     }
     else if (m.kind === 'front_window') Roamie.sidebar?.front(m);

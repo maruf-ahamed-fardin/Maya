@@ -6,8 +6,12 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const noop = () => {};
-const calls = [], timers = [];
-const el = () => new Proxy({ style: {}, setAttribute: noop, addEventListener: noop, focus: noop }, { get: (t, k) => (k in t ? t[k] : noop) });
+const calls = [], timers = [], created = [];
+const el = () => {
+  const node = new Proxy({ style: {}, setAttribute: noop, addEventListener: noop, focus: noop, getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }) }, { get: (t, k) => (k in t ? t[k] : noop) });
+  created.push(node);
+  return node;
+};
 let over = false; // whether the page has something clickable under the cursor
 const window = {
   __TAURI__: { core: { invoke: (cmd, args) => { calls.push([cmd, args]); return Promise.resolve(true); } } },
@@ -70,4 +74,18 @@ console.log('host click-through tests: passed');
   assert.equal(hidden, 2, 'turning it off leaves the Roamie alone');
   delete window.Roamie.notch;
   console.log('host capsule-summon tests: passed');
+}
+
+// Regression: inline display:'inline-flex' overrode the HTML [hidden] attribute so the Live Call pill stayed visible after ending.
+{
+  window.Roamie.voiceOut = { playing: () => false, stop: noop, warm: noop };
+  window.__roamieHost({ kind: 'live_call', on: true, status: 'listening', voiceprint: false });
+  const pill = created.find((n) => n.id === 'maya-call-pill');
+  assert.ok(pill, 'call pill created');
+  assert.equal(pill.hidden, false);
+  assert.equal(pill.style.display, 'inline-flex');
+  window.__roamieHost({ kind: 'live_call', on: false });
+  assert.equal(pill.hidden, true);
+  assert.equal(pill.style.display, 'none', 'ending Live Call sets display:none so the pill actually hides');
+  console.log('host live-call pill hide test: passed');
 }
