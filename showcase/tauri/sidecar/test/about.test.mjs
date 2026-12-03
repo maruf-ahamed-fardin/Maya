@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { aboutMaya, aboutRoamies } from '../about.mjs';
+import { SAFE, checkLink } from '../safety.mjs';
 
 // The app's manual for about_maya: each platform's own wording, and only the features this copy has.
 assert.equal(aboutRoamies, aboutMaya);
@@ -25,6 +28,8 @@ for (const t of [mac, win, linux]) assert.ok(!/Behavior \(|, Voice \(/.test(t), 
 assert.match(win, /Model \(.*Ollama and LM Studio, each with Connect or Disconnect.*Another server with Add server.*Its models can see images/);
 for (const t of [mac, win, linux]) {
   assert.match(t, /Save Diagnostics/);
+  assert.match(t, /Maruf Ahamed Fardin/);
+  assert.match(t, /GNU AGPL-3\.0/);
   assert.match(t, /github\.com\/maruf-ahamed-fardin\/Maya/);
   assert.ok(!/\$\{|undefined/.test(t), 'every part is filled in');
 }
@@ -39,3 +44,21 @@ for (const t of [mac, win, linux]) {
 assert.match(mac, /kept in the Keychain\) and Routines/);
 assert.match(win, /kept in the Windows key store\) and Routines/);
 console.log('about (jobs, skills, connections) tests: passed');
+
+// Panel header & About attribution: Maya belongs to Maruf Ahamed Fardin while preserving GNU AGPL-3.0 notices.
+{
+  const rd = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
+  const html = rd('../../../panel/index.html');
+  const panel = rd('../../../panel/panel.js');
+  const guide = rd('../../../onboarding/onboarding.js');
+  assert.match(html, /By Maruf Ahamed Fardin · GNU AGPL-3\.0/);
+  assert.doesNotMatch(html, /Based on Roamies by Ken Kai/);
+  assert.match(panel, /Maruf Ahamed Fardin/);
+  assert.match(panel, /Creator & Maintainer of Maya/);
+  assert.doesNotMatch(panel, /youtube\.com\/@kenkaidoesai|Creator of Roamies/);
+  assert.doesNotMatch(guide, /fpr=o3gtlu|affiliate link/);
+  const urls = [...panel.matchAll(/https:\/\/github\.com\/maruf-ahamed-fardin[^'"]+/g)].map((m) => m[0]);
+  assert.ok(urls.length >= 4, 'panel About exposes Maya GitHub, profile, issues, and license/notices URLs');
+  for (const url of urls) assert.equal(checkLink(url).level, SAFE, `safe About link: ${url}`);
+  console.log('about (panel attribution & links) tests: passed');
+}
