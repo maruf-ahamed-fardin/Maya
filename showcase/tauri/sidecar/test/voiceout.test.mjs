@@ -58,4 +58,9 @@ const bursty = (p, id, t0) => { for (let i = 0; i < 40; i++) p.at(t0 + i * 0.1 +
   }
   assert.equal(p.out.lead(), 0.12);
 }
+{ // Live audio streaming uses the ultra-low 40 ms playback cushion without affecting standard TTS.
+  const p = player(false);
+  p.out.handle({ id: 'live1', rate: 24000, live: true, pcm: chunk });
+  assert.ok(Math.abs(p.starts.at(-1).at - 0.04) < 1e-9, 'live stream starts in 40 ms');
+}
 console.log('voiceout tests: passed');

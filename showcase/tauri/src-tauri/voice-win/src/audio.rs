@@ -198,6 +198,20 @@ pub fn unique(names: impl IntoIterator<Item = String>) -> Vec<String> {
     names.into_iter().filter(|n| !n.is_empty() && seen.insert(n.clone())).collect()
 }
 
+/// True for Bluetooth Hands-Free (HFP/SCO) headset mics that force earbuds out of Stereo A2DP into slow 16 kHz mono.
+/// In Automatic mic mode we prefer a built-in/USB mic when available so headphones stay at zero-switch stereo latency.
+#[cfg(any(windows, target_os = "linux", test))]
+pub fn is_bt_hfp(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    if low.contains("hands-free") || low.contains("ag audio") || low.contains("bthhfenum") {
+        return true;
+    }
+    low.starts_with("headset (")
+        && !low.contains("realtek")
+        && !low.contains("usb")
+        && !low.contains("high definition")
+}
+
 #[cfg(any(windows, target_os = "linux"))]
 fn name_of(d: &cpal::Device) -> Option<String> {
     use cpal::traits::DeviceTrait;
@@ -281,11 +295,23 @@ pub fn open_mic(mut sink: Sink) -> Result<Source, MicError> {
         )
     }
 
-    // The picked mic while it's plugged in, else the default.
+    // The picked mic while it's plugged in; in Automatic mode prefer a non-Bluetooth-HFP mic if Windows defaulted to
+    // a Bluetooth Hands-Free headset mic, keeping earbuds in zero-lag Stereo A2DP.
     let host = cpal::default_host();
     let chosen = CHOSEN.lock().unwrap().clone();
     let picked = chosen.and_then(|want| host.input_devices().ok()?.find(|d| name_of(d).as_deref() == Some(want.as_str())));
-    let dev = picked.or_else(|| host.default_input_device()).ok_or_else(|| MicError::new("missing", "no default input device"))?;
+    let dev = picked
+        .or_else(|| {
+            let def = host.default_input_device()?;
+            if name_of(&def).as_deref().is_some_and(is_bt_hfp) {
+                if let Some(better) = host.input_devices().ok().and_then(|mut l| l.find(|d| name_of(d).as_deref().is_some_and(|n| !n.is_empty() && !is_bt_hfp(n)))) {
+                    log(&format!("audio: skipping Bluetooth HFP default mic, using {}", name_of(&better).unwrap_or_default()));
+                    return Some(better);
+                }
+            }
+            Some(def)
+        })
+        .ok_or_else(|| MicError::new("missing", "no default input device"))?;
     let supported = dev.default_input_config().map_err(open_failed)?;
     sink.start(supported.sample_rate(), supported.channels() as usize);
     let err_tx = sink.tx.clone();
@@ -368,5 +394,15 @@ mod tests {
         let other = mic_problem(&Error::with_message(ErrorKind::BackendError, "boom"), true).expect("a failure");
         assert_eq!((other.reason, other.detail.as_str()), ("failed", "boom"));
         assert_eq!(open_failed(ErrorKind::Xrun.into()).reason, "failed", "nothing that stops opening is ignored");
+    }
+
+    #[test]
+    fn bluetooth_hfp_mics_are_detected_without_touching_wired_mics() {
+        assert!(is_bt_hfp("Headset (soundcore R50i)"));
+        assert!(is_bt_hfp("Headset (AirPods Pro Hands-Free AG Audio)"));
+        assert!(is_bt_hfp("Galaxy Buds Hands-Free"));
+        assert!(!is_bt_hfp("Microphone Array (Realtek(R) Audio)"));
+        assert!(!is_bt_hfp("Headset Microphone (Realtek(R) Audio)"));
+        assert!(!is_bt_hfp("Headset (HyperX USB Audio)"));
     }
 }

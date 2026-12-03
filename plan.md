@@ -59,6 +59,11 @@
 - [x] **Overlay Pill, Tray Menu & Settings UI:** Added clickable floating `LIVE CALL` pill with voiceprint match/ignore badge (`host.js`), tray & Home `Live Call` toggle, `Tap Ctrl+Alt for Live Call`, Bluetooth HFP mic warning, and 8s `Enroll my voice` + strictness controls (`panel.js`, `sidekick.mjs`).
 - [x] **Verification:** All 78 sidecar test files (`npm test`), `esbuild` + `rebrand.mjs` bundle (`node --check`), and local Rust `wake.rs` + `logic.rs` tests passed.
 
+### Phase 9: Sub-Second Live Call Latency, Screen Vision/Tasks & `Ctrl+Alt+D` Close Shortcut
+- [x] **Gemini Live Zero-Thinking, 40ms Streaming & 200ms VAD (`geminilive.mjs`, `voice-win`, `voice/main.swift`, `voice-out.js`, `sidekick.mjs`):** Added `liveThinkingConfig(model)` (`thinkingBudget: 0` on Gemini 2.5 Live / `thinkingLevel: 'MINIMAL'` on 3.x) with automatic safe retry fallback, tightened Live Call VAD to `prefixPaddingMs: 60`, `silenceDurationMs: 200`, cut Live Call PCM chunking to 40 ms (`640` samples), cut Live audio output cushion to 40 ms (`LIVE_LEAD`), tightened push-to-talk/wake timings (`PAUSE_ENDS: 0.65s`, `TAIL: 0.10s`, `READ_EVERY: 0.35s`, `WAKE_PAUSE: 0.35s`), and added automatic Bluetooth HFP default-mic bypass (`is_bt_hfp` in `audio.rs`) so headphones stay at zero-switch Stereo A2DP latency.
+- [x] **Live Call Screen Vision & Desktop Task Handoff (`geminilive.mjs`, `sidekick.mjs`, `tools.mjs`):** Updated `liveSystemPrompt(includeTools: true)` and `DESKTOP_TASK_TOOL` so Live Call always invokes `run_desktop_task` for screen vision/tasks without interrupting Live Call audio; added Bangla/Banglish screen/task routing keywords; added Windows app display-name resolution (`resolveWinApp` in `tools.mjs`, fixing `"Google Chrome"` → `chrome`, `"VS Code"` → `code`, etc.).
+- [x] **Dedicated Global `Ctrl+Alt+D` Live Call Close & No-Thrash Voice Helper (`voice.rs`, `main.rs`, `voice-win/src/main.rs`, `voice/main.swift`, `sidekick.mjs`, `host.js`, `panel.js`):** Registered global `Ctrl+Alt+D` (`call_close`) while Live Call is active; blocked bare `Ctrl+Alt` inside `Phase::Call` & set `blocked = true` on stop so `Ctrl+Alt+D` never races, leaks `'D'`, or re-arms; skipped premature mic open in `arm()` under `call_toggle_mode` to prevent WASAPI/Bluetooth HFP thrashing on taps and shortcuts.
+
 ---
 
 ## Commit Log & Notes

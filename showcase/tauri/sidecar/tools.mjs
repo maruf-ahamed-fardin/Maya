@@ -50,8 +50,38 @@ export async function searchText(pattern, dir, runner = run) {
 // failure says "Unable to find application", as macOS's open does.
 // Start-Process only finds programs on PATH or in App Paths; Store apps and per-user installs (Spotify, Roblox, #81)
 // are found by their Start menu name and started through shell:AppsFolder.
+// Common Windows display names whose Start-Process executable differs from the spoken/menu name (e.g. "Google Chrome" -> "chrome").
+const WIN_APP_ALIASES = {
+  'google chrome': 'chrome',
+  chrome: 'chrome',
+  'microsoft edge': 'msedge',
+  edge: 'msedge',
+  'mozilla firefox': 'firefox',
+  firefox: 'firefox',
+  'brave browser': 'brave',
+  brave: 'brave',
+  'visual studio code': 'code',
+  'vs code': 'code',
+  vscode: 'code',
+  'file explorer': 'explorer',
+  'windows explorer': 'explorer',
+  'windows terminal': 'wt',
+  'command prompt': 'cmd',
+  'task manager': 'taskmgr',
+  calculator: 'calc',
+  notepad: 'notepad',
+  paint: 'mspaint',
+};
+export const resolveWinApp = (name) => {
+  const raw = String(name ?? '').trim();
+  return WIN_APP_ALIASES[raw.toLowerCase()] ?? raw;
+};
 const WIN_OPEN = "try { if ($env:ROAMIES_OPEN_APP) { Start-Process -FilePath $env:ROAMIES_OPEN_APP -ArgumentList ('\"' + $env:ROAMIES_OPEN + '\"') -ErrorAction Stop } else { Start-Process -FilePath $env:ROAMIES_OPEN -ErrorAction Stop } } catch { $e = $_; $n = $env:ROAMIES_OPEN; $a = $null; if (-not $env:ROAMIES_OPEN_APP -and $n -notmatch '[\\\\/:]') { $w = [WildcardPattern]::Escape($n); $all = @(Get-StartApps -ErrorAction SilentlyContinue); $a = $all | Where-Object { $_.Name -eq $n } | Select-Object -First 1; if (-not $a) { $a = $all | Where-Object { $_.Name -like ($w + '*') } | Select-Object -First 1 }; if (-not $a) { $a = $all | Where-Object { $_.Name -like ('*' + $w + '*') } | Select-Object -First 1 } }; if ($a) { Start-Process -FilePath ('shell:AppsFolder\\' + $a.AppID) } else { [Console]::Error.WriteLine('Unable to find application: ' + $e.Exception.Message); exit 1 } }";
-export const winOpen = (target, app = '') => run('powershell', ['-NoProfile', '-NonInteractive', '-Command', WIN_OPEN], { env: { ...process.env, ROAMIES_OPEN: target, ROAMIES_OPEN_APP: app } });
+export const winOpen = (target, app = '') => {
+  const openApp = app ? resolveWinApp(app) : '';
+  const openTarget = !app && !/[\\/:]/.test(String(target)) ? resolveWinApp(target) : String(target);
+  return run('powershell', ['-NoProfile', '-NonInteractive', '-Command', WIN_OPEN], { env: { ...process.env, ROAMIES_OPEN: openTarget, ROAMIES_OPEN_APP: openApp } });
+};
 // run_command's shell. Windows: cmd /d /s /c "…" passed as is (what Node's shell: true does); handed over as a plain
 // argument, Node escaped its quotes as \" which cmd doesn't read, so any command with quotes in it broke.
 export const shellFor = (command, platform = process.platform, env = process.env) => (platform === 'win32'
