@@ -75,8 +75,8 @@
 - [x] **A2. Free-Tier Gemini Quota Shield:** Fix per-model `429 RESOURCE_EXHAUSTED` tracking in `limits.mjs` & `sidekick.mjs` (ban only the limited model, not the entire `gemini` provider), add automatic same-provider free Gemini rotation (`gemini-3.1-flash-lite` → `gemini-2.5-flash-lite` → `gemini-2.5-flash` → `gemini-3.8-flash`) + optional cross-provider backup (Groq/OpenRouter/Ollama) and always-visible limit status in Settings.
 
 #### Phase B: True Jarvis Live Call — Real-Time Screen Share & Live UI (~2.5–3h)
-- [ ] **B1. Native Live Screen Share (`realtimeInput.video`):** Add an Eye/Share toggle on the `● LIVE CALL` pill that streams lightweight compressed JPEG frames of the active window directly over Gemini Live WebSocket (~1 fps or on speech onset) for sub-second visual answers without waiting for a separate Agent round-trip.
-- [ ] **B2. Live Call Polish UI:** Add Mute Mic button on the floating pill, optional toggleable mini live-caption bubble (for code/URLs/commands), and real-time audio-reactive pulse/glow on the Maya neural sphere.
+- [x] **B1. Native Live Screen Share (`realtimeInput.video`):** Add an Eye/Share toggle on the `● LIVE CALL` pill that streams lightweight compressed JPEG frames of the active window directly over Gemini Live WebSocket (~1 fps or on speech onset) for sub-second visual answers without waiting for a separate Agent round-trip.
+- [x] **B2. Live Call Polish UI:** Add Mute Mic button on the floating pill, optional toggleable mini live-caption bubble (for code/URLs/commands), and real-time audio-reactive pulse/glow on the Maya neural sphere.
 
 #### Phase C: Bangla Mastery & Instant Daily Speed (~1.5–2h)
 - [ ] **C1. Free Groq Whisper Large-v3-Turbo STT (Optional):** Add optional ultra-fast (~250 ms) cloud STT for Push-to-Talk & Wake Word turns so Bangla & Banglish transcription outside Live Call is 100% accurate.
