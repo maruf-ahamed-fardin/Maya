@@ -21,6 +21,17 @@ fn find_node() -> Option<PathBuf> {
 }
 
 fn sidecar_script(app: &AppHandle) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("MAYA_SIDECAR").map(PathBuf::from) {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(live) = crate::live_dir_if_current() {
+        let p = live.join("sidecar").join("sidekick.mjs");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
     let bundled = app.path().resource_dir().map(|d| d.join("sidecar").join("sidekick.mjs"));
     match bundled {
         Ok(p) if p.is_file() => Some(p),

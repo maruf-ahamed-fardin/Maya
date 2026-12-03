@@ -4,8 +4,9 @@ version = "0.1.1"
 edition = "2021"
 # src/bin holds the Linux overlay host too; the Tauri CLI needs to know which binary is the app.
 default-run = "maya"
+authors = ["Maruf Ahamed Fardin"]
 license = "AGPL-3.0-only"
-description = "Maya: voice-first AI desktop companion (based on Roamies)"
+description = "Maya: voice-first AI desktop companion by Maruf Ahamed Fardin (derived from Roamies under AGPL-3.0)"
 repository = "https://github.com/maruf-ahamed-fardin/Maya"
 
 [build-dependencies]

@@ -1,0 +1,55 @@
+name: Live Bundle
+
+# Builds a lightweight UI + sidecar bundle on every push to main so Windows/Mac/Linux
+# installs can sync JS/HTML/CSS updates in seconds via `scripts/update-live.ps1 -Remote`
+# without waiting for or downloading full desktop .exe/.dmg installers.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'showcase/desktop.html'
+      - 'showcase/roamies/**'
+      - 'showcase/onboarding/**'
+      - 'showcase/panel/**'
+      - 'showcase/tauri/sidecar/**'
+      - 'scripts/pack-live.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live-bundle
+  cancel-in-progress: true
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: showcase/tauri/sidecar/package-lock.json
+
+      - name: Install sidecar dependencies
+        working-directory: showcase/tauri/sidecar
+        run: npm ci
+
+      - name: Pack lightweight live bundle
+        run: |
+          mkdir -p out
+          node scripts/pack-live.mjs --stage out/stage --zip out/maya-live.zip --manifest out/live-manifest.json
+          cat out/live-manifest.json
+
+      - name: Publish live-latest bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view live-latest >/dev/null 2>&1; then
+            gh release create live-latest --prerelease --title "Maya Live Bundle (UI & Sidecar)" --notes "Lightweight UI + sidecar delta bundle for scripts/update-live.ps1 -Remote (no .exe download required)."
+          fi
+          gh release upload live-latest out/maya-live.zip out/live-manifest.json --clobber
