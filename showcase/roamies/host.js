@@ -32,45 +32,131 @@
   // Linux ("x11" or "wayland", set by the shell): clicks are let through by region instead (below).
   const LINUX = !!window.ROAMIE_LINUX;
   const setHot = (h) => { if (!LINUX && h !== hot) { hot = h; invoke('set_hot', { hot: h }).catch(() => { hot = null; }); } };
-  // Floating clickable Live Call pill: lets the user see active call / voiceprint status and click to end.
-  let liveCallOn = false, callPill = null;
+  // Floating Live Call pill (status badge, Mute, Screen Share, Captions toggle, End) + optional mini captions strip.
+  let liveCallOn = false, liveCallMuted = false, liveCallCaptions = true, liveMicLv = 0, liveMicAt = 0;
+  let callPill = null, callStatusEl = null, muteBtn = null, screenBtn = null, ccBtn = null, endBtn = null, captionBox = null, captionTimer = null;
   const pillHot = (x, y) => {
     if (!callPill || callPill.hidden) return false;
     const r = callPill.getBoundingClientRect();
     return x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6;
   };
+  const pillBtn = (label, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    Object.assign(b.style, {
+      border: '1px solid rgba(94, 240, 212, 0.35)', background: 'rgba(16, 42, 48, 0.85)', color: '#d8fff8',
+      fontFamily: 'inherit', fontSize: '11px', fontWeight: '600', padding: '3px 9px', borderRadius: '999px',
+      cursor: 'pointer', lineHeight: '1.2',
+    });
+    b.addEventListener('click', (e) => { e?.stopPropagation?.(); onClick(); });
+    return b;
+  };
   const ensureCallPill = () => {
     if (callPill) return callPill;
-    callPill = document.createElement('button');
+    callPill = document.createElement('div');
     callPill.id = 'maya-call-pill';
-    callPill.type = 'button';
     callPill.hidden = true;
     Object.assign(callPill.style, {
       position: 'fixed', top: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: '9999',
-      display: 'none', alignItems: 'center', gap: '8px', padding: '7px 14px', borderRadius: '999px',
-      border: '1px solid rgba(94, 240, 212, 0.55)', background: 'rgba(8, 22, 26, 0.88)', color: '#e6fffb',
+      display: 'none', alignItems: 'center', gap: '8px', padding: '6px 10px 6px 14px', borderRadius: '999px',
+      border: '1px solid rgba(94, 240, 212, 0.55)', background: 'rgba(8, 22, 26, 0.90)', color: '#e6fffb',
       fontFamily: '"Martian Mono", monospace', fontSize: '12px', fontWeight: '600', letterSpacing: '0.02em',
-      boxShadow: '0 6px 24px rgba(0, 0, 0, 0.35), 0 0 18px rgba(45, 212, 191, 0.28)', cursor: 'pointer',
-      backdropFilter: 'blur(10px)', userSelect: 'none',
+      boxShadow: '0 6px 24px rgba(0, 0, 0, 0.38), 0 0 18px rgba(45, 212, 191, 0.28)',
+      backdropFilter: 'blur(10px)', userSelect: 'none', whiteSpace: 'nowrap',
     });
-    callPill.addEventListener('click', () => send({ type: 'menu', id: 'call_toggle' }));
-    if (document.body) document.body.appendChild(callPill);
-    else document.addEventListener('DOMContentLoaded', () => document.body.appendChild(callPill));
+    callStatusEl = document.createElement('span');
+    muteBtn = pillBtn('Mute', () => send({ type: 'menu', id: 'call_mute' }));
+    screenBtn = pillBtn('Share', () => send({ type: 'menu', id: 'call_screen' }));
+    ccBtn = pillBtn('CC', () => send({ type: 'menu', id: 'call_captions' }));
+    endBtn = pillBtn('End (Ctrl+Shift+X)', () => send({ type: 'menu', id: 'call_toggle' }));
+    endBtn.style.background = 'rgba(127, 29, 29, 0.72)';
+    endBtn.style.borderColor = 'rgba(248, 113, 113, 0.55)';
+    callPill.appendChild(callStatusEl);
+    callPill.appendChild(muteBtn);
+    callPill.appendChild(screenBtn);
+    callPill.appendChild(ccBtn);
+    callPill.appendChild(endBtn);
+
+    captionBox = document.createElement('div');
+    captionBox.id = 'maya-call-captions';
+    captionBox.hidden = true;
+    Object.assign(captionBox.style, {
+      position: 'fixed', top: '58px', left: '50%', transform: 'translateX(-50%)', zIndex: '9998',
+      maxWidth: '520px', display: 'none', flexDirection: 'column', gap: '3px', padding: '7px 12px',
+      borderRadius: '12px', border: '1px solid rgba(94, 240, 212, 0.28)', background: 'rgba(8, 22, 26, 0.82)',
+      color: '#e6fffb', fontFamily: '"Martian Mono", monospace', fontSize: '11px', lineHeight: '1.35',
+      boxShadow: '0 6px 20px rgba(0, 0, 0, 0.32)', backdropFilter: 'blur(8px)', pointerEvents: 'none',
+      textAlign: 'left',
+    });
+    const mount = () => {
+      document.body.appendChild(callPill);
+      document.body.appendChild(captionBox);
+    };
+    if (document.body) mount();
+    else document.addEventListener('DOMContentLoaded', mount);
     return callPill;
   };
+  const hideCaptions = () => {
+    clearTimeout(captionTimer); captionTimer = null;
+    if (!captionBox) return;
+    captionBox.hidden = true;
+    captionBox.style.display = 'none';
+    captionBox.textContent = '';
+  };
+  const setLiveCaptions = (m) => {
+    ensureCallPill();
+    if ('captions' in m) liveCallCaptions = m.captions !== false;
+    if (!liveCallOn || !liveCallCaptions) return hideCaptions();
+    const lines = [];
+    if (m.inText) lines.push(`You: ${m.inText}`);
+    if (m.outText) lines.push(`Maya: ${m.outText}`);
+    if (!lines.length) return;
+    captionBox.textContent = lines.join('\n');
+    captionBox.style.whiteSpace = 'pre-wrap';
+    captionBox.hidden = false;
+    captionBox.style.display = 'flex';
+    clearTimeout(captionTimer);
+    captionTimer = setTimeout(() => { if (!liveCallOn) hideCaptions(); else { captionBox.hidden = true; captionBox.style.display = 'none'; } }, m.done ? 5500 : 12000);
+  };
+  const syncLiveCallState = () => {
+    Roamie.liveCall = {
+      on: liveCallOn,
+      muted: liveCallMuted,
+      mic: () => {
+        if (!liveCallOn || liveCallMuted) return 0;
+        const age = Math.max(0, performance.now() - liveMicAt);
+        return age > 400 ? 0.12 : Math.max(0.12, liveMicLv * Math.exp(-age / 250));
+      },
+    };
+  };
+  syncLiveCallState();
   const setCallPill = (m) => {
     liveCallOn = !!m.on;
+    liveCallMuted = !!m.muted;
+    if ('captions' in m) liveCallCaptions = m.captions !== false;
+    if (!liveCallOn || liveCallMuted) liveMicLv = 0;
+    syncLiveCallState();
     const p = ensureCallPill();
     p.hidden = !liveCallOn;
     p.style.display = liveCallOn ? 'inline-flex' : 'none';
-    if (!liveCallOn) return;
+    if (!liveCallOn) { hideCaptions(); return; }
     const tag = m.status === 'connecting' ? 'CONNECTING…'
+      : liveCallMuted ? 'MUTED'
       : m.status === 'blocked' ? 'OTHER VOICE IGNORED'
       : m.status === 'matched' ? 'LIVE · YOU ✓'
       : m.voiceprint ? 'LIVE · VOICE LOCK'
       : 'LIVE CALL';
-    p.textContent = `● ${tag}  ·  End (Ctrl+Shift+X)`;
-    p.style.borderColor = m.status === 'blocked' ? 'rgba(251, 146, 60, 0.7)' : 'rgba(94, 240, 212, 0.65)';
+    callStatusEl.textContent = `● ${tag}`;
+    muteBtn.textContent = liveCallMuted ? 'Unmute' : 'Mute';
+    muteBtn.style.background = liveCallMuted ? 'rgba(217, 119, 6, 0.72)' : 'rgba(16, 42, 48, 0.85)';
+    screenBtn.textContent = m.screenShare ? 'Sharing ✓' : 'Share';
+    screenBtn.style.background = m.screenShare ? 'rgba(13, 148, 136, 0.78)' : 'rgba(16, 42, 48, 0.85)';
+    screenBtn.style.borderColor = m.screenShare ? 'rgba(94, 240, 212, 0.9)' : 'rgba(94, 240, 212, 0.35)';
+    ccBtn.textContent = liveCallCaptions ? 'CC On' : 'CC Off';
+    ccBtn.style.opacity = liveCallCaptions ? '1' : '0.6';
+    p.style.borderColor = m.status === 'blocked' ? 'rgba(251, 146, 60, 0.7)' : liveCallMuted ? 'rgba(251, 191, 36, 0.65)' : 'rgba(94, 240, 212, 0.65)';
+    if (!liveCallCaptions) hideCaptions();
   };
   window.__roamiePtr = (x, y, t) => {
     if (!window.Roamie?.ptr) return;
@@ -518,7 +604,10 @@
       listen = a.listen({ placeholder: m.mode === 'handsfree' ? 'Listening… tap again to send' : 'Listening…' });
     // In a live conversation (Roamie.live) what they say isn't written out: it's a conversation, not dictation.
     } else if (m.type === 'partial') { if (!Roamie.live) { listen?.set(m.text); if (notchOn()) N().heard(m.text); } }
-    else if (m.type === 'level') { listen?.level(m.v); if (notchOn()) N().level(m.v); }
+    else if (m.type === 'level') {
+      if (liveCallOn && !liveCallMuted) { liveMicLv = Math.max(0, Math.min(1, Number(m.v) || 0)); liveMicAt = performance.now(); }
+      listen?.level(m.v); if (notchOn()) N().level(m.v);
+    }
     else if (m.type === 'state' && m.state === 'processing') listen?.processing();
     else if (m.type === 'final') {
       heardText = true;
@@ -659,6 +748,7 @@
         if (m.on) { Roamie.voiceOut?.warm?.(); getAgent()?.show({ summoned: true }); }
       }
     }
+    else if (m.kind === 'live_caption') setLiveCaptions(m);
     else if (m.kind === 'front_window') Roamie.sidebar?.front(m);
   };
 

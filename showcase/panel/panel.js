@@ -959,6 +959,7 @@
           : v.keys ? `Hold ${v.keys} to talk` : 'Press your talk shortcut to talk', v.on, () => act('voice'), 'voice'),
         v.download && v.download.status !== 'downloading' ? el('div', { className: 'links' }, link(v.download.status === 'error' ? 'Retry the download' : `Download (${v.download.size})`, () => act('voicedl'), { k: 'voicedl' })) : null,
         toggle('Press Ctrl+Alt for Live Call', v.keys ? `Press ${v.keys} once to start Live Call (no holding); press ${v.keys} again, Ctrl+Shift+X, or say “end call” to stop.` : 'Start or stop Live Call with one press, Ctrl+Shift+X, or by saying “end call”.', state.callToggle !== false, () => act('calltoggle'), 'calltoggle'),
+        toggle('Live Call captions', 'Show a mini subtitle strip of what you and Maya say during Live Call.', state.callCaptions !== false, () => act('call_captions'), 'callcaptions'),
         micPicker(v),
         ...voiceprintRows(),
         v.mac ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,

@@ -85,11 +85,12 @@
         const a = t * 3.2 - i * 0.07;
         put(cx + Math.cos(a) * (rad + 2), cy + Math.sin(a) * (rad + 2) * 0.96, i < 3 ? L : i < 6 ? L - 1 : 2);
       }
-      // Maya's signature tilted orbital halo (matches the Maya icon).
+      // Maya's signature tilted orbital halo (matches the Maya icon), pulsing with real-time voice amplitude.
       if (st.orbital) {
         const tilt = -0.42, ct = Math.cos(tilt), stt = Math.sin(tilt);
-        const rx = rad * (1.36 + wavy * 0.1), ry = rad * 0.42;
-        const rot = t * (mode === 'think' ? 2.6 : 0.95);
+        const pulse = (mode === 'talk' || mode === 'listen') ? wavy * 0.14 : wavy * 0.08;
+        const rx = rad * (1.36 + pulse), ry = rad * (0.42 + (mode === 'talk' ? wavy * 0.05 : 0));
+        const rot = t * (mode === 'think' ? 2.6 : mode === 'talk' ? 1.55 : 0.95);
         for (let i = 0; i < 42; i++) {
           const a = (i / 42) * TAU + rot;
           const ox = Math.cos(a) * rx, oy = Math.sin(a) * ry;
@@ -97,7 +98,7 @@
           if (!front && Math.hypot(ox, oy) < rad * 0.88) continue;
           const px = cx + ox * ct - oy * stt + shake;
           const py = cy + ox * stt + oy * ct;
-          put(px, py, front ? (i % 7 === 0 ? L : L - 1) : 2);
+          put(px, py, front ? ((i % 7 === 0 || (wavy > 0.45 && i % 3 === 0)) ? L : L - 1) : 2);
         }
       }
     },
