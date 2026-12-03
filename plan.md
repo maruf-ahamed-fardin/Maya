@@ -83,12 +83,12 @@
 - [x] **C2. Smart Selection Helper:** Global shortcut / voice trigger that reads currently selected text/error from clipboard without taking a full screenshot (*"eta fix koro / Bangla te bujhao / translate koro"*).
 
 #### Phase D: Personal OS Automation (~2h)
-- [ ] **D1. 1-Command Routines / Modes:** User-configurable routines in `Maya/Data/routines.json` (*"Coding mode"*, *"Study mode"*, *"Morning brief"*) that chain app launches, Focus timer blocks, and briefing actions in one spoken phrase.
-- [ ] **D2. Interactive Coding / Study Tutor Mode:** Socratic mode using Maya's `draw` annotations to circle exact bug lines or problem areas on screen and give progressive hints instead of dumping full answers.
+- [x] **D1. 1-Command Routines / Modes:** User-configurable routines in `Maya/Data/routines.json` (*"Coding mode"*, *"Study mode"*, *"Morning brief"*) that chain app launches, Focus timer blocks, and briefing actions in one spoken phrase.
+- [x] **D2. Interactive Coding / Study Tutor Mode:** Socratic mode using Maya's `draw` annotations to circle exact bug lines or problem areas on screen and give progressive hints instead of dumping full answers.
 
 #### Phase E: Connected Ecosystem & Mobile Remote (~3–4h)
-- [ ] **E1. 1-Click MCP Presets:** Pre-wired Settings cards for Gmail, Google Calendar, GitHub, and Notion/Obsidian over Maya's existing MCP runtime.
-- [ ] **E2. Free Private Telegram Bot Bridge:** Optional local long-polling Telegram bot inside `sidekick.mjs` locked strictly to the user's `allowedChatId` for remote reminders, Second Brain lookups, and background agent checks from phone.
+- [x] **E1. 1-Click MCP Presets:** Pre-wired Settings cards for Gmail, Google Calendar, GitHub, and Notion/Obsidian over Maya's existing MCP runtime.
+- [x] **E2. Free Private Telegram Bot Bridge:** Optional local long-polling Telegram bot inside `sidekick.mjs` locked strictly to the user's `allowedChatId` for remote reminders, Second Brain lookups, and background agent checks from phone.
 
 ---
 

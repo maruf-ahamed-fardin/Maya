@@ -369,6 +369,7 @@
           btn('Show list', () => act('list', true), { k: 'list' }),
           state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
           btn('Ask about selection', () => act('selection', true), { k: 'selection', disabled: state.busy, title: 'Read highlighted text or clipboard without taking a screenshot' }),
+          btn(state.tutorMode ? 'Tutor: On' : 'Tutor Mode', () => act('tutormode'), { kind: state.tutorMode ? 'primary' : 'ghost', k: 'tutormode', title: 'Socratic hints & on-screen circling instead of dumping answers' }),
           state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
           mac ? null : btn(`Show ${state.name}`, () => act('show', true), { k: 'show' }))),
       state.recentActivity === false ? null : recentList(),
@@ -1037,14 +1038,26 @@
   // Things I do on my own through the day.
   function routinesTab() {
     const f = state.focus;
+    const routines = state.routines ?? [];
     return { body: [
       group(null, 'Things I do on my own through the day.', null,
+        toggle('Tutor Mode (Socratic hints)', 'Highlight issues on screen with draw and guide step by step instead of dumping full answers.', !!state.tutorMode, () => act('tutormode'), 'tutormode'),
         state.brief ? toggle('Morning briefing', 'The first time you talk to me each day, I start with what’s due.', state.brief.on, () => act('morningbrief'), 'morningbrief') : null,
         state.brief?.on && state.brief.canTodoist ? toggle('Include Todoist', 'I read your Todoist window (opening it if needed). Stay signed in.', state.brief.todoist, () => act('brieftodoist'), 'brieftodoist') : null,
         f ? el('div', { className: 'setting' },
           el('span', {}, f.until ? 'Focus block running' : 'Focus distractions',
             el('small', { className: 'wrap', textContent: f.until ? `Until ${new Date(f.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${f.task ? ` · ${f.task}` : ''}` : `Say “focus for 30 minutes”. I watch for: ${f.list.slice(0, 4).join(', ')}${f.list.length > 4 ? '…' : ''}` })),
           f.until ? link('Stop', () => act('focusstop'), { k: 'focusstop', aria: 'Stop the focus block' }) : link('Edit', () => act('distractions'), { k: 'distractions', aria: 'Edit the distraction list' })) : null),
+      group('1-Command Routines', 'Saved in Maya/Data/routines.json — run by voice trigger or click.', routines.length || null,
+        routines.length ? el('ul', { className: 'list', 'aria-label': 'Routines' }, routines.map((r) => el('li', { className: 'item mem' },
+          el('span', { className: 'text', dir: 'auto', title: r.summary }, r.name,
+            el('small', { textContent: `Say “${r.trigger}” · ${r.summary}` })),
+          el('span', { className: 'row-btns' },
+            link('Run', () => act(`routine:run:${r.id}`, true), { k: `routine:run:${r.id}`, aria: `Run ${r.name}` }),
+            armed('Remove', 'Confirm', `routine:remove:${r.id}`, `routine:remove:${r.id}`, `Remove ${r.name}`))))) : el('p', { className: 'empty', textContent: 'No routines yet.' }),
+        el('div', { className: 'links' },
+          link('Add routine…', () => act('routine:ask', true), { k: 'routine:ask' }),
+          link('Restore defaults', () => act('routine:reset'), { k: 'routine:reset' }))),
       jobGroup(),
     ] };
   }
@@ -1065,6 +1078,54 @@
   // connecting, and take any key in the chat input); here they're switched off, signed in to or removed.
   const CONN_STATE = { connected: (x) => `Connected · ${x.toolCount} tool${x.toolCount === 1 ? '' : 's'}`, 'needs-login': () => 'Needs sign-in', 'needs-key': (x) => `Needs a key${x.error ? ` (${x.error.replace(/^needs /, '')})` : ''}`,
     error: (x) => `Not working: ${x.error ?? 'no answer'}`, off: () => 'Off', connecting: () => 'Connecting…', idle: () => 'Not connected yet' };
+  function presetInputForm(p) {
+    const K = `preset-${p.id}`;
+    const input = el('input', { type: p.mask ? 'password' : 'text', id: `key-${K}`, autocomplete: 'off', spellcheck: false, placeholder: p.needsInput, 'aria-label': p.needsInput, maxLength: 1000 });
+    const save = () => { const v = input.value.trim(); if (!v) return input.focus(); send({ type: 'panel_mcp_preset', id: p.id, value: v }); input.value = ''; closeKey(); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') { e.stopPropagation(); closeKey(); } });
+    return el('div', { className: 'keyform', hidden: ui.key !== K, 'data-anim': `key-${K}` }, el('span', { className: 'px field' }, input), btn('Connect', save, { k: `save:${K}` }));
+  }
+  function presetsGroup() {
+    const presets = state.mcpPresets ?? [];
+    if (!presets.length) return null;
+    return group('1-Click Presets', 'Pre-configured connections for your daily tools — secrets stay encrypted.', null,
+      presets.map((p) => {
+        const K = `preset-${p.id}`;
+        return [
+          el('div', { className: 'setting' },
+            el('span', {}, p.label, el('small', { className: 'wrap', textContent: p.description })),
+            el('span', { className: 'row-btns' },
+              p.connected ? el('span', { className: 'why', textContent: 'Connected' })
+                : p.needsInput ? link(ui.key === K ? 'Cancel' : 'Connect', () => toggleKey(K), { k: `addkey:${K}`, aria: `Connect ${p.label}` })
+                  : link('Connect', () => act(`mcp:preset:${p.id}`, true), { k: `preset:${p.id}`, aria: `Connect ${p.label}` }))),
+          p.needsInput && !p.connected ? presetInputForm(p) : null,
+        ];
+      }).flat());
+  }
+  function telegramGroup() {
+    const tg = state.telegram;
+    if (!tg) return null;
+    const K = 'telegram';
+    const pairHint = tg.paired
+      ? `Locked to your Telegram chat${tg.botUser ? ` (@${tg.botUser})` : ''}.`
+      : tg.pairCode
+        ? `Send “/pair ${tg.pairCode}” to @${tg.botUser || 'your_bot'} within 10 min.`
+        : tg.hasToken
+          ? 'Click New code, then send /pair CODE from your phone.'
+          : 'Create a free bot via @BotFather on Telegram and paste its token here.';
+    return group('Mobile Remote (Telegram Bot)', 'Free local bot bridge locked strictly to your Telegram chat for reminders & Second Brain search.', null,
+      toggle('Private Telegram bridge', tg.running ? `Polling active${tg.botUser ? ` · @${tg.botUser}` : ''}` : 'Runs locally inside Maya with zero hosting cost.', !!tg.on, () => act('telegram:toggle'), 'telegram_toggle'),
+      el('div', { className: 'setting' },
+        el('span', {}, 'Bot token', el('small', { textContent: tg.hasToken ? `Saved in ${where()}${tg.botUser ? ` · @${tg.botUser}` : ''}` : 'Get one free from @BotFather' })),
+        el('span', { className: 'row-btns' },
+          link(ui.key === K ? 'Cancel' : tg.hasToken ? 'Change' : 'Add', () => toggleKey(K), { k: `addkey:${K}`, aria: tg.hasToken ? 'Change Telegram bot token' : 'Add Telegram bot token' }),
+          tg.hasToken && ui.key !== K ? armed('Remove', 'Confirm', 'telegram-remove', 'telegram:remove', 'Remove Telegram bot token and unlink chat') : null)),
+      keyForm(K, 'Telegram Bot Token', (key) => send({ type: 'panel_telegramkey', key })),
+      tg.hasToken ? el('div', { className: 'setting' },
+        el('span', {}, 'Chat pairing', el('small', { className: tg.error ? 'late wrap' : 'wrap', textContent: tg.error ? tg.error : pairHint })),
+        el('span', { className: 'row-btns' },
+          !tg.paired ? link('New code', () => act('telegram:pair'), { k: 'telegram_pair' }) : armed('Unpair', 'Confirm', 'telegram-unpair', 'telegram:unpair', 'Unpair Telegram chat'))) : null);
+  }
   function connectionsTab() {
     const list = state.connections ?? [];
     const { box, nav } = paged('connections', list, (x) => {
@@ -1093,7 +1154,9 @@
       body: [
         group(null, 'Apps like Linear and Notion I can use for you.', null,
           toggle('Allow every connection', 'No asking first. Deleting, sending or paying still asks.', !!state.trustAll, () => act('mcp:trustall'), 'trustall')),
+        presetsGroup(),
         el('div', { className: 'group paged' }, box),
+        telegramGroup(),
       ],
       foot: foot(btn('Connect an app', () => act('askconnect', true), { k: 'askconnect' }), nav),
     };
