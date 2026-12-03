@@ -79,8 +79,8 @@
 - [x] **B2. Live Call Polish UI:** Add Mute Mic button on the floating pill, optional toggleable mini live-caption bubble (for code/URLs/commands), and real-time audio-reactive pulse/glow on the Maya neural sphere.
 
 #### Phase C: Bangla Mastery & Instant Daily Speed (~1.5–2h)
-- [ ] **C1. Free Groq Whisper Large-v3-Turbo STT (Optional):** Add optional ultra-fast (~250 ms) cloud STT for Push-to-Talk & Wake Word turns so Bangla & Banglish transcription outside Live Call is 100% accurate.
-- [ ] **C2. Smart Selection Helper:** Global shortcut / voice trigger that reads currently selected text/error from clipboard without taking a full screenshot (*"eta fix koro / Bangla te bujhao / translate koro"*).
+- [x] **C1. Free Groq Whisper Large-v3-Turbo STT (Optional):** Add optional ultra-fast (~250 ms) cloud STT for Push-to-Talk & Wake Word turns so Bangla & Banglish transcription outside Live Call is 100% accurate.
+- [x] **C2. Smart Selection Helper:** Global shortcut / voice trigger that reads currently selected text/error from clipboard without taking a full screenshot (*"eta fix koro / Bangla te bujhao / translate koro"*).
 
 #### Phase D: Personal OS Automation (~2h)
 - [ ] **D1. 1-Command Routines / Modes:** User-configurable routines in `Maya/Data/routines.json` (*"Coding mode"*, *"Study mode"*, *"Morning brief"*) that chain app launches, Focus timer blocks, and briefing actions in one spoken phrase.
