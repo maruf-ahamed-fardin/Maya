@@ -139,7 +139,7 @@ const DEFAULTS = {
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
   efforts: { default: 'off' }, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
-  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: true, liveVoice: true, liveFast: true, callToggle: true, voiceprintOn: false, voiceprintStrictness: 'balanced', setupVersion: 0, size: 'default', look: 'maya', introDone: false,
+  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: true, liveVoice: true, liveFast: true, callToggle: true, callCaptions: true, voiceprintOn: false, voiceprintStrictness: 'balanced', setupVersion: 0, size: 'default', look: 'maya', introDone: false,
   replies: 'voice', // 'voice': spoken (with Gemini, Fish Audio or VoiceStudio) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
   tts: 'gemini', // which one speaks: 'gemini' (free AI Studio key), 'fish' (Fish Audio) or 'voicestudio' (local)
@@ -292,14 +292,59 @@ let voiceprintProfile = loadVoiceprint(VOICEPRINT_PATH);
 let vpEnroll = null; // { chunks, startedAt, secsLeft, timer }
 let suppressTts = false;
 let lastHelperCallStopAt = 0;
-const liveCall = { on: false, starting: false, speechId: null, inText: '', outText: '', vpStatus: null };
+const liveCall = { on: false, starting: false, muted: false, screenShare: false, captions: config.callCaptions !== false, speechId: null, inText: '', outText: '', vpStatus: null, screenTimer: null, screenBusy: false, lastScreenSentAt: 0 };
+const liveCallUi = (status, extra = {}) => ({
+  kind: 'live_call',
+  on: !!(liveCall.on || liveCall.starting),
+  status: status ?? (liveCall.starting ? 'connecting' : liveCall.vpStatus || 'listening'),
+  muted: !!liveCall.muted,
+  screenShare: !!liveCall.screenShare,
+  captions: !!liveCall.captions,
+  voiceprint: voiceGate.active,
+  ...extra,
+});
+const emitLiveCaption = (extra = {}) => {
+  if (!liveCall.on) return;
+  ui({ kind: 'live_caption', inText: liveCall.inText.trim().slice(-200), outText: liveCall.outText.trim().slice(-240), captions: !!liveCall.captions, ...extra });
+};
+async function sendLiveScreenFrame(force = false) {
+  if (!liveCall.on || !liveCall.screenShare || !callSession.ready || liveCall.screenBusy) return;
+  const now = Date.now();
+  if (!force && now - liveCall.lastScreenSentAt < 950) return;
+  liveCall.screenBusy = true;
+  try {
+    const frame = await captureLiveFrame({ maxPx: 768 });
+    if (frame?.data && liveCall.on && liveCall.screenShare && callSession.ready) {
+      if (callSession.sendVideoFrame(frame.data, frame.mimeType)) liveCall.lastScreenSentAt = Date.now();
+    }
+  } finally {
+    liveCall.screenBusy = false;
+  }
+}
+function setLiveScreenShare(on) {
+  liveCall.screenShare = !!on;
+  if (liveCall.screenTimer) { clearInterval(liveCall.screenTimer); liveCall.screenTimer = null; }
+  if (liveCall.on && liveCall.screenShare) {
+    liveCall.screenTimer = setInterval(() => { sendLiveScreenFrame(false).catch(() => {}); }, 1200);
+    liveCall.screenTimer.unref?.();
+    sendLiveScreenFrame(true).catch(() => {});
+  }
+  logLine('live_call_screen', { on: liveCall.screenShare });
+  if (liveCall.on) ui(liveCallUi());
+}
+function setLiveMuted(on) {
+  liveCall.muted = !!on;
+  if (liveCall.muted) voiceGate.reset();
+  logLine('live_call_mute', { muted: liveCall.muted });
+  if (liveCall.on) ui(liveCallUi());
+}
 const callSession = new GeminiLiveCall({ log: (k, d) => logLine(k, d) });
 const voiceGate = new StreamingVoiceGate({
   profile: voiceprintProfile,
   enabled: !!config.voiceprintOn,
   strictness: config.voiceprintStrictness || 'balanced',
-  onForward: (buf) => { if (liveCall.on && callSession.active) callSession.sendAudio(buf.toString('base64'), 16000); },
-  onStatus: (st) => { liveCall.vpStatus = st.state; ui({ kind: 'live_call', on: true, status: st.state, score: st.score, voiceprint: voiceGate.active }); },
+  onForward: (buf) => { if (liveCall.on && !liveCall.muted && callSession.active) callSession.sendAudio(buf.toString('base64'), 16000); },
+  onStatus: (st) => { liveCall.vpStatus = st.state; ui(liveCallUi(st.state, { score: st.score })); },
 });
 
 async function startLiveCall() {
@@ -310,13 +355,14 @@ async function startLiveCall() {
   const [k] = await voiceKey('gemini').catch(() => [null]);
   if (!k) { say(`Add your free Google AI Studio key on the Model page in ${PANEL} to start Live Call.`, 'concerned'); return; }
   controller?.abort(); speech.stop(); geminiLive.reset();
-  Object.assign(liveCall, { on: true, starting: true, speechId: `lc${Date.now()}`, inText: '', outText: '', vpStatus: null });
+  if (liveCall.screenTimer) { clearInterval(liveCall.screenTimer); liveCall.screenTimer = null; }
+  Object.assign(liveCall, { on: true, starting: true, muted: false, screenShare: false, captions: config.callCaptions !== false, speechId: `lc${Date.now()}`, inText: '', outText: '', vpStatus: null, screenBusy: false, lastScreenSentAt: 0 });
   voiceGate.setProfile(voiceprintProfile);
   voiceGate.setEnabled(!!config.voiceprintOn);
   voiceGate.setStrictness(config.voiceprintStrictness || 'balanced');
   voiceGate.reset();
   send({ type: 'call_mode', on: true });
-  ui({ kind: 'live_call', on: true, status: 'connecting', voiceprint: voiceGate.active });
+  ui(liveCallUi('connecting'));
   menu();
   const res = await callSession.start({
     key: k,
@@ -327,7 +373,7 @@ async function startLiveCall() {
       if (!liveCall.on) return;
       liveCall.starting = false;
       logLine('live_call_ready', { model, voice: geminiVoice(), voiceprint: voiceGate.active });
-      ui({ kind: 'live_call', on: true, status: 'listening', voiceprint: voiceGate.active });
+      ui(liveCallUi('listening'));
       menu();
     },
     onAudio: (pcm, rate) => {
@@ -341,12 +387,17 @@ async function startLiveCall() {
     },
     onInputText: (delta) => {
       liveCall.inText += delta;
+      emitLiveCaption();
       if (liveCall.on && wantsCallEnd(liveCall.inText)) stopLiveCall('voice_cmd');
     },
-    onOutputText: (delta) => { liveCall.outText += delta; },
+    onOutputText: (delta) => {
+      liveCall.outText += delta;
+      emitLiveCaption();
+    },
     onTurnComplete: () => {
       if (!liveCall.on) return;
       const out = liveCall.outText.trim(), inp = liveCall.inText.trim();
+      emitLiveCaption({ done: true });
       ui({ kind: 'speech', id: liveCall.speechId, end: true, ...(out.length ? { chars: out.length } : {}) });
       voiceGate.noteAssistantFinished();
       if ((inp || out) && session) {
@@ -388,7 +439,8 @@ async function startLiveCall() {
 function stopLiveCall(why = 'user') {
   if (!liveCall.on && !liveCall.starting) return;
   if (why === 'helper') lastHelperCallStopAt = Date.now();
-  liveCall.on = false; liveCall.starting = false;
+  if (liveCall.screenTimer) { clearInterval(liveCall.screenTimer); liveCall.screenTimer = null; }
+  liveCall.on = false; liveCall.starting = false; liveCall.muted = false; liveCall.screenShare = false; liveCall.screenBusy = false; liveCall.lastScreenSentAt = 0;
   callSession.stop();
   voiceGate.reset();
   send({ type: 'call_mode', on: false });
@@ -845,7 +897,7 @@ const userName = (() => {
 // ---------- tools ----------
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
 let turnVoice = null;
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn } = createTools({
+const { tools, hands, whereNow, frontNow: frontData, frontBounds, captureLiveFrame, ink, nextTurn } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ui, ask, openUrl, userName,
@@ -2656,6 +2708,7 @@ function panelState() {
     liveFast: config.liveFast !== false,
     callOn: !!(liveCall.on || liveCall.starting),
     callToggle: config.callToggle !== false,
+    callCaptions: config.callCaptions !== false,
     voiceprint: {
       on: !!config.voiceprintOn,
       enrolled: !!voiceprintProfile,
@@ -2942,6 +2995,9 @@ async function onMenu(id, via) {
   }
   else if (id === 'livefast') { config.liveFast = config.liveFast === false; saveConfig(); if (!config.liveFast) geminiLive.reset(); menu(); }
   else if (id === 'call_toggle') toggleLiveCall();
+  else if (id === 'call_mute') { if (liveCall.on) setLiveMuted(!liveCall.muted); }
+  else if (id === 'call_screen') { if (liveCall.on) setLiveScreenShare(!liveCall.screenShare); }
+  else if (id === 'call_captions') { config.callCaptions = config.callCaptions === false; saveConfig(); liveCall.captions = config.callCaptions; if (liveCall.on) { ui(liveCallUi()); emitLiveCaption(); } panel(); }
   else if (id === 'calltoggle') { config.callToggle = config.callToggle === false; saveConfig(); send({ type: 'call_toggle_mode', on: config.callToggle }); menu(); }
   else if (id === 'voiceprint') {
     if (!voiceprintProfile && !config.voiceprintOn) startVoiceprintEnroll();
@@ -3321,7 +3377,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'call_pcm' && typeof m.pcm === 'string') {
     const buf = Buffer.from(m.pcm, 'base64');
     if (vpEnroll) vpEnroll.chunks.push(buf);
-    else if (liveCall.on) voiceGate.push(buf, typeof m.rms === 'number' ? m.rms : null);
+    else if (liveCall.on && !liveCall.muted) {
+      if (liveCall.screenShare && typeof m.rms === 'number' && m.rms >= 0.025 && Date.now() - liveCall.lastScreenSentAt >= 700) {
+        sendLiveScreenFrame(true).catch(() => {});
+      }
+      voiceGate.push(buf, typeof m.rms === 'number' ? m.rms : null);
+    }
   }
   else if (m.type === 'snap') areaSnap();
   else if (m.type === 'write_tap') onWriteTap();

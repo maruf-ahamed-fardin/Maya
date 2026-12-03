@@ -435,6 +435,54 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     const dims = lastShot?.unmapped ? ` (it doesn't line up with the window on screen, so don't point or click by its pixels; use visible words)` : size ? shotUnits(...size, scale) : '';
     return { content: [{ type: 'text', text: `Screenshot of ${what}${dims}.` }, await imageBlock(file, 'image/jpeg')] };
   }
+  async function captureWinJpeg(file, maxPx = 1568) {
+    const cap = Math.max(256, Math.min(1920, Math.round(Number(maxPx) || 1568)));
+    const ps = [
+      'Add-Type -AssemblyName System.Windows.Forms,System.Drawing',
+      "Add-Type -Name D -Namespace RoamiesWin -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'",
+      '[RoamiesWin.D]::SetProcessDPIAware() | Out-Null',
+      '$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
+      '$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height',
+      '[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)',
+      `$s=[Math]::Min(1.0,${cap}.0/[Math]::Max($b.Width,$b.Height))`,
+      '$o=New-Object System.Drawing.Bitmap ([int]($b.Width*$s)),([int]($b.Height*$s))',
+      "$g=[System.Drawing.Graphics]::FromImage($o);$g.InterpolationMode='HighQualityBicubic';$g.DrawImage($i,0,0,$o.Width,$o.Height)",
+      '$o.Save($env:ROAMIES_SHOT,[System.Drawing.Imaging.ImageFormat]::Jpeg)',
+      "Write-Output ('{0} {1} {2} {3} {4}' -f $b.Width,$b.Height,$o.Width,$o.Height,([System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX/96))",
+    ].join(';');
+    const r = await run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { env: { ...process.env, ROAMIES_SHOT: file }, timeout: 5000 });
+    if (r.err) throw new Error('Screen capture failed.');
+    return r.stdout.trim().split(/\s+/).map(Number);
+  }
+  /** Lightweight compressed JPEG frame for Gemini Live real-time screen share; never mutates `lastShot` or `turn`. */
+  async function captureLiveFrame({ maxPx = 768, spec = 'screen' } = {}) {
+    const file = path.join(os.tmpdir(), `maya-live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.jpg`);
+    const cap = String(Math.max(256, Math.min(1280, Math.round(Number(maxPx) || 768))));
+    try {
+      let ok = false;
+      if (CAN_RUN) {
+        ok = await runHands(['capture', file, spec, cap], { timeout: 2200 }).then((r) => {
+          const line = r.stdout.trim().split('\n').pop();
+          return !r.err && !!line && JSON.parse(line)?.ok !== false;
+        }, () => false);
+      }
+      if (!ok && process.platform === 'win32') {
+        await captureWinJpeg(file, Number(cap));
+        ok = true;
+      }
+      if (!ok && LINUX) {
+        const res = await askShell({ type: 'screenshot', file });
+        ok = !!res?.ok;
+      }
+      if (!ok) return null;
+      const data = (await fs.readFile(file)).toString('base64');
+      return data ? { data, mimeType: 'image/jpeg' } : null;
+    } catch {
+      return null;
+    } finally {
+      fs.unlink(file).catch(() => {});
+    }
+  }
   // target: "screen", "front" (the window you're working in), an app name ("browser", "Safari", "Figma"),
   // or "window:<id>" from list_windows. Apps that are open but hidden or minimised are brought forward.
   async function screenshot({ target = 'screen' } = {}, ctx) {
@@ -447,24 +495,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     if (process.platform === 'win32') {
       // DPI-aware (or scaled displays capture only the top-left part), shrunk to Claude's 1568 px cap, and the
       // file path passed by environment variable so odd characters in it can't break the script.
-      const ps = [
-        'Add-Type -AssemblyName System.Windows.Forms,System.Drawing',
-        "Add-Type -Name D -Namespace RoamiesWin -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'",
-        '[RoamiesWin.D]::SetProcessDPIAware() | Out-Null',
-        '$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
-        '$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height',
-        '[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)',
-        '$s=[Math]::Min(1.0,1568.0/[Math]::Max($b.Width,$b.Height))',
-        '$o=New-Object System.Drawing.Bitmap ([int]($b.Width*$s)),([int]($b.Height*$s))',
-        "$g=[System.Drawing.Graphics]::FromImage($o);$g.InterpolationMode='HighQualityBicubic';$g.DrawImage($i,0,0,$o.Width,$o.Height)",
-        '$o.Save($env:ROAMIES_SHOT,[System.Drawing.Imaging.ImageFormat]::Jpeg)',
-        // Physical size, the image size and the screen's scale, so draw can turn its pixels into overlay points.
-        "Write-Output ('{0} {1} {2} {3} {4}' -f $b.Width,$b.Height,$o.Width,$o.Height,([System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX/96))",
-      ].join(';');
-      // -EncodedCommand (UTF-16LE base64): no quoting for Windows' command line to mangle.
-      const r = await run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { env: { ...process.env, ROAMIES_SHOT: file } });
-      if (r.err) throw new Error('Screen capture failed.');
-      const [pw, ph, iw, ih, sc] = r.stdout.trim().split(/\s+/).map(Number);
+      const [pw, ph, iw, ih, sc] = await captureWinJpeg(file, 1568);
       const scale = pointScale();
       lastShot = pw && iw && sc ? { ...shotMap([0, 0, pw / sc, ph / sc], iw, ih, scale), bounds: [0, 0, pw / sc, ph / sc], win: null, turn } : null;
       const data = (await fs.readFile(file)).toString('base64');
@@ -1359,5 +1390,5 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
-  return { tools, hands, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn };
+  return { tools, hands, whereNow, frontNow, frontBounds, captureLiveFrame, ink: inkEvents, nextTurn: () => ++turn };
 }
