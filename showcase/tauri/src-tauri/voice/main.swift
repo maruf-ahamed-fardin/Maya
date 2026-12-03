@@ -843,7 +843,7 @@ final class Voice {
                 }
                 phase = .handsFree; showListening("handsfree", now); return
             }
-            if down && now - chordAt >= Self.tapLimit { phase = .holding; showListening("hold", now) }
+            if !callToggleMode && down && now - chordAt >= Self.tapLimit { phase = .holding; showListening("hold", now) }
         case .holding:
             if released { end("released"); finish(); return }
             if now - listenAt > Self.maxSession { end("max length"); finish() }
@@ -856,6 +856,7 @@ final class Voice {
             else if best.isEmpty && now - listenAt > nothingWait { end("nothing heard"); cancel() }
             else if now - listenAt > Self.maxSession { end("max length"); finish() }
         case .call:
+            if chord && !prevChord && !blocked { blocked = true; stopCall(emitState: false); emit(["type": "call_toggle"]); return }
             flushCallPcm()
         case .finishing:
             break

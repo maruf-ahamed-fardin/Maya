@@ -68,7 +68,7 @@
       : m.status === 'matched' ? 'LIVE · YOU ✓'
       : m.voiceprint ? 'LIVE · VOICE LOCK'
       : 'LIVE CALL';
-    p.textContent = `● ${tag}  ·  End (Ctrl+Alt+D)`;
+    p.textContent = `● ${tag}  ·  End (Ctrl+Shift+X)`;
     p.style.borderColor = m.status === 'blocked' ? 'rgba(251, 146, 60, 0.7)' : 'rgba(94, 240, 212, 0.65)';
   };
   window.__roamiePtr = (x, y, t) => {

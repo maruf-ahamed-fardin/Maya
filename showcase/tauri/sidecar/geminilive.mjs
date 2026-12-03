@@ -42,6 +42,17 @@ export function buildLiveSetup({ model, voice = GEMINI_DEFAULT_VOICE, systemInst
 const ASCII_TOOL_RE = /\b(?:open|launch|close|quit|click|type|scroll|screenshot|screen|window|tab|files?|folders?|directory|directories|desktop|downloads|notes?|second brain|remind|reminders?|alarm|timer|calendar|schedule|routine|e?mails?|weather|news|prices?|scores?|search|google|look up|browse|website|url|draw|diagram|charts?|graphs?|map|quiz|test me|remember|forget|memory|skills?|connections?|mcp|focus|distractions?|volume|mute|copy|paste|clipboard|code|script|terminal|command|run|execute|git|npm|python|switch to|what time|what date|today'?s date|khulo|kholo|bondho|lekho|likho|khuje|mone rakho|dekho|dekhte|koro|kore|chalu|kaj)\b|https?:\/\/|change your (?:look|voice|model)/i;
 const BANGLA_TOOL_RE = /(?:ভুলে যাও|খোলো|বন্ধ করো|রিমাইন্ডার|সার্চ|সময় কত|কয়টা বাজে|তারিখ কত|স্ক্রিন|দেখো|দেখতে|করো|চালু|কাজ)/;
 
+// Spoken phrases that immediately end an active Live Call (English, Banglish, and Bangla).
+const ASCII_CALL_END_RE = /\b(?:end(?: the)?(?: live)? call|stop(?: the)?(?: live)? call|close(?: the)?(?: live)? call|cut(?: the)? call|hang up|disconnect(?: the)? call|call (?:bondho|off|shesh|ses|kato|kete dao)|live (?:bondho|off)|bondho koro)\b/i;
+const BANGLA_CALL_END_RE = /(?:কল বন্ধ|কল শেষ|কল কাটো|কল কেটে দাও|লাইভ বন্ধ|কল অফ)/;
+
+/** True when the user's Live Call speech explicitly asks to end/hang up the call. */
+export function wantsCallEnd(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return false;
+  return ASCII_CALL_END_RE.test(s) || BANGLA_CALL_END_RE.test(s);
+}
+
 /** True when the request likely needs Maya's desktop, web, memory, drawing, file, or settings tools. */
 export function needsDesktopTool(text) {
   const s = String(text ?? '').trim();

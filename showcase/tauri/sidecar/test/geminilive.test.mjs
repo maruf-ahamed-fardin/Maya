@@ -12,6 +12,7 @@ import {
   liveSystemPrompt,
   liveThinkingConfig,
   needsDesktopTool,
+  wantsCallEnd,
 } from '../geminilive.mjs';
 
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
@@ -344,6 +345,14 @@ function makeHarness() {
   const r = await p;
   assert.equal(r.ok, true);
   call.stop();
+}
+
+// 10. Voice hang-up detection (English, Banglish, and Bangla) ends Live Call cleanly without false positives.
+for (const phrase of ['End call', 'please end the live call', 'hang up now', 'call bondho koro', 'call kete dao', 'কল বন্ধ করো', 'কল কেটে দাও']) {
+  assert.equal(wantsCallEnd(phrase), true, `should end call: ${phrase}`);
+}
+for (const phrase of ['Hi Maya kemon acho?', 'Call mom at 6', 'Open Chrome for me', 'Amar screen dekho']) {
+  assert.equal(wantsCallEnd(phrase), false, `should NOT end call: ${phrase}`);
 }
 
 console.log('geminilive tests: passed');
