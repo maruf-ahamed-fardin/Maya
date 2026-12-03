@@ -7,7 +7,7 @@ import path from 'node:path';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-mcp-test-'));
 process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.ROAMIES_DATA_DIR;
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
-const { SECRET_MARK, createMcp, importPaths, toConfig, whereOf } = await import('../mcp.mjs');
+const { MCP_PRESETS, SECRET_MARK, buildPresetConfig, createMcp, importPaths, toConfig, whereOf } = await import('../mcp.mjs');
 const { DIR, flushWrites } = await import('../store.mjs');
 
 // A fake gg client: "notes" has two tools, "linear" needs sign-in until login, "broken" never connects.
@@ -200,4 +200,31 @@ console.log('mcp ok');
   assert.equal(await T.remove_connection.execute({ name: 'notes3' }), 'Removed notes3.');
   assert.equal(m.has('notes3'), false);
   console.log('mcp tools ok');
+}
+
+// 1-Click MCP presets: buildPresetConfig validates inputs and routes keys into the secret store.
+{
+  assert.deepEqual(MCP_PRESETS.map((p) => p.id), ['github', 'notion', 'gmail', 'google-calendar', 'obsidian']);
+
+  const ghCfg = buildPresetConfig('github', { value: 'ghp_123456', home: TMP });
+  assert.equal(ghCfg.url, 'https://api.githubcopilot.com/mcp/');
+  assert.deepEqual(ghCfg.secretHeaders, { Authorization: 'Bearer ghp_123456' });
+  assert.throws(() => buildPresetConfig('github', { value: '', home: TMP }), /GitHub Personal Access Token/);
+
+  const notionCfg = buildPresetConfig('notion', { home: TMP });
+  assert.equal(notionCfg.url, 'https://mcp.notion.com/mcp');
+  assert.equal(notionCfg.oauth, true);
+
+  const vaultCfg = buildPresetConfig('obsidian', { value: '~/Notes', home: TMP });
+  assert.equal(vaultCfg.args.at(-1), path.join(TMP, 'Notes'));
+  assert.throws(() => buildPresetConfig('obsidian', { value: path.join(TMP, '..', 'outside'), home: TMP }), /inside your home folder/);
+  assert.throws(() => buildPresetConfig('obsidian', { value: '~/Notes;rm -rf', home: TMP }), /unsafe characters/);
+
+  // Adding a preset stores secrets safely outside mcp.json.
+  const presetMcp = createMcp({ secrets, manager: fake, paths: { gg: ggFile, 'claude-desktop': claudeFile } });
+  await presetMcp.add(buildPresetConfig('github', { value: 'ghp_preset_secret', home: TMP }));
+  await flushWrites();
+  const raw = fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8');
+  assert.ok(!raw.includes('ghp_preset_secret'), 'preset token never written to mcp.json');
+  console.log('mcp presets ok');
 }

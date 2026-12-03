@@ -15,6 +15,93 @@ export const SECRET_MARK = '@maya-secret'; // an env or header value kept in the
 export const isSecretMark = (v) => v === SECRET_MARK || v === '@roamies-secret';
 const PREFIX = (server) => `mcp__${server}__`;
 
+export const MCP_PRESETS = [
+  {
+    id: 'github',
+    label: 'GitHub',
+    description: 'Repos, issues, PRs, and code search via GitHub MCP.',
+    url: 'https://api.githubcopilot.com/mcp/',
+    secretHeader: 'Authorization',
+    bearer: true,
+    keyLabel: 'GitHub Personal Access Token',
+    keyUrl: 'https://github.com/settings/tokens',
+  },
+  {
+    id: 'notion',
+    label: 'Notion',
+    description: 'Search, read, and update Notion pages and databases.',
+    url: 'https://mcp.notion.com/mcp',
+    oauth: true,
+  },
+  {
+    id: 'gmail',
+    label: 'Gmail',
+    description: 'Read, search, and draft Gmail messages via local MCP.',
+    command: 'npx',
+    args: ['-y', '@gongrzhe/server-gmail-autoauth-mcp'],
+    requiresActions: true,
+  },
+  {
+    id: 'google-calendar',
+    label: 'Google Calendar',
+    description: 'Check events and create calendar reminders via local MCP.',
+    command: 'npx',
+    args: ['-y', '@cocal/google-calendar-mcp'],
+    secretEnvKey: 'GOOGLE_OAUTH_CREDENTIALS',
+    keyLabel: 'Path to Google OAuth credentials JSON',
+    requiresActions: true,
+  },
+  {
+    id: 'obsidian',
+    label: 'Obsidian / Notes',
+    description: 'Read and search your local Obsidian or Markdown vault.',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-filesystem'],
+    vaultArg: true,
+    argLabel: 'Vault folder path (e.g. ~/Obsidian)',
+    requiresActions: true,
+  },
+];
+
+/** Builds and safety-checks an MCP server config for a preset id. */
+export function buildPresetConfig(presetId, { value = '', home = os.homedir() } = {}) {
+  const preset = MCP_PRESETS.find((p) => p.id === presetId);
+  if (!preset) throw new Error(`Unknown MCP preset: ${presetId}`);
+  const val = String(value ?? '').trim();
+  const cfg = {
+    name: preset.id,
+    ...(preset.url ? { url: preset.url } : { command: preset.command, args: [...(preset.args ?? [])] }),
+    oauth: !!preset.oauth,
+    requiresActions: !!preset.requiresActions,
+  };
+  if (preset.secretHeader) {
+    if (!val) throw new Error(`Paste your ${preset.keyLabel || preset.secretHeader} first.`);
+    cfg.secretHeaders = {
+      [preset.secretHeader]: preset.bearer && !/^bearer\s/i.test(val) ? `Bearer ${val}` : val,
+    };
+  }
+  if (preset.secretEnvKey) {
+    if (!val) throw new Error(`Give ${preset.keyLabel || preset.secretEnvKey} first.`);
+    cfg.secretEnv = { [preset.secretEnvKey]: val };
+  }
+  if (preset.vaultArg) {
+    if (!val) throw new Error(`Give your ${preset.argLabel || 'folder path'} first.`);
+    if (/[;&|`$<>\n\r]/.test(val)) throw new Error('Folder path contains unsafe characters.');
+    const expanded = val === '~' ? home : /^~[\\/]/.test(val) ? path.join(home, val.slice(2)) : val;
+    const resolvedPath = path.resolve(expanded);
+    const resolvedHome = path.resolve(home);
+    const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+    const rel = path.relative(norm(resolvedHome), norm(resolvedPath));
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error('Vault folder must be a subfolder inside your home folder.');
+    }
+    cfg.args.push(resolvedPath);
+  }
+  const v = checkMcpServer({ name: cfg.name, command: cfg.command, args: cfg.args, url: cfg.url });
+  if (v.level === BLOCK) throw new Error(v.reason);
+  return cfg;
+}
+
 /** Where other apps keep their MCP lists: GG Coder's, and Claude Desktop's. */
 export function importPaths({ home = os.homedir(), platform = process.platform, env = process.env } = {}) {
   const claude = platform === 'darwin' ? path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
