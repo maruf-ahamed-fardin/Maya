@@ -13,7 +13,7 @@ static SNAP_ID: AtomicU32 = AtomicU32::new(0);
 static LIST_ID: AtomicU32 = AtomicU32::new(0);
 /// Id of the Esc hotkey, held only while the Roamie is on screen (0 when it isn't).
 static ESC_ID: AtomicU32 = AtomicU32::new(0);
-/// Id of the Ctrl+Alt+D hotkey to close Live Call, held only while Live Call is active (0 otherwise).
+/// Id of the Ctrl+Shift+X hotkey to close Live Call, held only while Live Call is active (0 otherwise).
 static CALL_CLOSE_ID: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
@@ -261,14 +261,14 @@ pub(crate) fn set_esc(app: &AppHandle, label: &str, on: bool) {
     });
 }
 
-/// Ctrl+Alt+D closes an active Live Call globally from any app; registered only while Live Call is active
-/// so other apps keep Ctrl+Alt+D whenever Live Call is off. Must run on the main thread.
+/// Ctrl+Shift+X closes an active Live Call globally from any app; registered only while Live Call is active
+/// so other apps keep Ctrl+Shift+X whenever Live Call is off. Must run on the main thread.
 pub(crate) fn set_call_close(on: bool) {
     use global_hotkey::hotkey::{Code, HotKey, Modifiers};
     HOTKEYS.with(|h| {
         let mut h = h.borrow_mut();
         let Some((manager, _)) = h.as_mut() else { return };
-        let key = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyD);
+        let key = HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyX);
         let held = CALL_CLOSE_ID.load(Ordering::Relaxed) != 0;
         if on && !held {
             match manager.register(key) {

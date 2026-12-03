@@ -428,7 +428,7 @@ impl Voice {
                         self.phase = Phase::HandsFree;
                         self.show_listening("handsfree", now);
                     }
-                } else if down && now - self.chord_at >= TAP_LIMIT {
+                } else if !self.call_toggle_mode && down && now - self.chord_at >= TAP_LIMIT {
                     self.phase = Phase::Holding;
                     self.show_listening("hold", now);
                 }
@@ -466,8 +466,13 @@ impl Voice {
                 }
             }
             Phase::Call => {
-                // Live Call is closed by the dedicated Ctrl+Alt+D global shortcut (or Esc / pill), so holding
-                // Ctrl+Alt to press Ctrl+Alt+D never races with or leaks 'D' into the front app.
+                // Pressing the talk chord again cleanly ends the live call (emit only call_toggle so the sidecar
+                // doesn't receive call_state(false) + call_toggle and immediately restart). Ctrl+Shift+X also closes it.
+                if chord && !prev && !self.blocked {
+                    self.blocked = true;
+                    self.stop_call_inner(false);
+                    emit(json!({ "type": "call_toggle" }));
+                }
             }
             Phase::Finishing => {}
         }
@@ -1442,28 +1447,33 @@ mod tests {
         let (mut v, _jobs, wav) = voice();
         v.handle(Ev::Cmd(json!({ "cmd": "call_toggle_mode", "on": true })));
         let t0 = v.now();
-        // Tap 1: press & release within TAP_LIMIT -> exits Armed back to Idle without thrashing the mic.
+        // Press 1: even a casual 0.6s press (past TAP_LIMIT) stays in Armed (never push-to-talk Holding) and toggles Live Call on release.
         v.tick_keys(t0, keys::Held { mods: v.chord, altgr: false });
         assert_eq!(v.phase, Phase::Armed);
-        assert!(v.source.is_none(), "call_toggle_mode avoids opening/closing the mic during tap Armed");
-        v.tick_keys(t0 + 0.05, keys::Held { mods: 0, altgr: false });
-        v.tick_keys(t0 + 0.16, keys::Held { mods: 0, altgr: false });
+        assert!(v.source.is_none(), "call_toggle_mode avoids opening/closing the mic during Armed");
+        v.tick_keys(t0 + 0.60, keys::Held { mods: v.chord, altgr: false });
+        assert_eq!(v.phase, Phase::Armed, "call_toggle_mode never switches to Hold push-to-talk");
+        v.tick_keys(t0 + 0.65, keys::Held { mods: 0, altgr: false });
+        v.tick_keys(t0 + 0.76, keys::Held { mods: 0, altgr: false });
         assert_eq!(v.phase, Phase::Idle);
         // Sidecar opens live call mode -> enters Phase::Call with mic active.
         v.handle(Ev::Cmd(json!({ "cmd": "call_mode", "on": true })));
         assert_eq!(v.phase, Phase::Call);
         assert!(v.source.is_some());
-        // Holding Ctrl+Alt during Phase::Call (start of Ctrl+Alt+D) does not prematurely drop the call.
-        v.tick_keys(t0 + 0.5, keys::Held { mods: v.chord, altgr: false });
-        assert_eq!(v.phase, Phase::Call);
-        assert!(v.source.is_some());
-        // Ctrl+Alt+D global hotkey tells sidecar -> call_mode: false ends Phase::Call and blocks re-arming while keys are still held.
-        v.handle(Ev::Cmd(json!({ "cmd": "call_mode", "on": false })));
+        // Press 2: pressing Ctrl+Alt cleanly ends Phase::Call and blocks re-arming while keys are still held.
+        v.tick_keys(t0 + 1.0, keys::Held { mods: v.chord, altgr: false });
         assert_eq!(v.phase, Phase::Idle);
         assert!(v.source.is_none());
         assert!(v.blocked);
-        v.tick_keys(t0 + 0.55, keys::Held { mods: v.chord, altgr: false });
-        assert_eq!(v.phase, Phase::Idle, "still-held Ctrl+Alt from Ctrl+Alt+D must not re-arm");
+        v.tick_keys(t0 + 1.05, keys::Held { mods: v.chord, altgr: false });
+        assert_eq!(v.phase, Phase::Idle, "still-held keys must not re-arm");
+        // Release keys, re-enter Phase::Call, and verify external close (Ctrl+Shift+X / voice hang-up -> call_mode: false).
+        v.tick_keys(t0 + 1.15, keys::Held { mods: 0, altgr: false });
+        v.handle(Ev::Cmd(json!({ "cmd": "call_mode", "on": true })));
+        assert_eq!(v.phase, Phase::Call);
+        v.handle(Ev::Cmd(json!({ "cmd": "call_mode", "on": false })));
+        assert_eq!(v.phase, Phase::Idle);
+        assert!(v.source.is_none());
         let _ = std::fs::remove_file(wav);
     }
 }
