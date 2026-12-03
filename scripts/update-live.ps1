@@ -14,6 +14,12 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 
 if ($Full) {
+  $running = Get-Process -Name 'maya', 'maya-node', 'maya-voice', 'maya-hands' -ErrorAction SilentlyContinue
+  if ($running) {
+    Write-Host 'Stopping running Maya before full update...' -ForegroundColor Gray
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 700
+  }
   Write-Host 'Running full Maya Windows installer from GitHub Releases...' -ForegroundColor Cyan
   & (Join-Path $RepoRoot 'get.ps1')
   exit $LASTEXITCODE
