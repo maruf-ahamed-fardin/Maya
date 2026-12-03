@@ -71,8 +71,8 @@
 ### Maya v2.0 — 5-Phase Feature Roadmap (Planned)
 
 #### Phase A: Foundation — 1-Click Auto-Updater & Free-Tier Quota Shield (~1.5–2h)
-- [ ] **A1. 1-Click Signed Auto-Updater:** Generate official Tauri signing keypair (private key stored ONLY in GitHub Secret `TAURI_SIGNING_PRIVATE_KEY`), enable `createUpdaterArtifacts: true`, set `pubkey` + `endpoints` (GitHub Releases + `updates` branch fallback) in `tauri.conf.json`, and configure `release.yml` to auto-publish on `v*` tag pushes.
-- [ ] **A2. Free-Tier Gemini Quota Shield:** Fix per-model `429 RESOURCE_EXHAUSTED` tracking in `limits.mjs` & `sidekick.mjs` (ban only the limited model, not the entire `gemini` provider), add automatic same-provider free Gemini rotation (`gemini-3.1-flash-lite` → `gemini-2.5-flash-lite` → `gemini-2.5-flash` → `gemini-3.8-flash`) + optional cross-provider backup (Groq/OpenRouter/Ollama) and panel quota badge.
+- [x] **A1. 1-Click Signed Auto-Updater:** Generate official Tauri signing keypair (private key stored ONLY in GitHub Secret `TAURI_SIGNING_PRIVATE_KEY`), enable `createUpdaterArtifacts: true`, set `pubkey` + `endpoints` (GitHub Releases + `updates` branch fallback) in `tauri.conf.json`, bump app to `0.1.1`, and configure `release.yml` to auto-publish on `v*` tag pushes.
+- [x] **A2. Free-Tier Gemini Quota Shield:** Fix per-model `429 RESOURCE_EXHAUSTED` tracking in `limits.mjs` & `sidekick.mjs` (ban only the limited model, not the entire `gemini` provider), add automatic same-provider free Gemini rotation (`gemini-3.1-flash-lite` → `gemini-2.5-flash-lite` → `gemini-2.5-flash` → `gemini-3.8-flash`) + optional cross-provider backup (Groq/OpenRouter/Ollama) and always-visible limit status in Settings.
 
 #### Phase B: True Jarvis Live Call — Real-Time Screen Share & Live UI (~2.5–3h)
 - [ ] **B1. Native Live Screen Share (`realtimeInput.video`):** Add an Eye/Share toggle on the `● LIVE CALL` pill that streams lightweight compressed JPEG frames of the active window directly over Gemini Live WebSocket (~1 fps or on speech onset) for sub-second visual answers without waiting for a separate Agent round-trip.
