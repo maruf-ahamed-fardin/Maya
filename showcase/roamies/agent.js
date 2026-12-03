@@ -1103,7 +1103,7 @@
 
     const plugin = {
       api,
-      busy: () => !!(b || tool || pen.held),
+      busy: () => !!(b || tool || pen.held || R.liveCall?.on),
       // Held as the pen: clicks go through it to the app underneath (it may be parked right on the thing to click).
       ghost: () => pen.held,
       // A bubble is up: emotes keep their gestures but drop icons and particles, so the text stays readable.
@@ -1160,7 +1160,13 @@
     function bubblePose(dt) {
       {
         const t = now;
-        if (!b) return null;
+        if (!b) {
+          if (R.liveCall?.on) {
+            if (R.voiceOut?.playing()) return { arms: 0.85, mouth: 'talk1', brow: 'curious', mode: 'talk' };
+            if (!R.liveCall.muted) return { arms: 0.35, mouth: 'flat', brow: 'raised', mode: 'listen', heard: R.liveCall.mic?.() ?? 0.2 };
+          }
+          return null;
+        }
         if (b.input?.listen) {
           const lv = b.input.level, wig = Math.sin(t * 7) * 0.04 * lv;
           return {
@@ -1224,7 +1230,7 @@
           const hover = env.mouse?.active && Math.hypot(env.mouse.x - m.x, env.mouse.y - m.y) < k.R * 1.5;
           // A turn in progress (#83) and a voice still talking both count: an answer moved onto the card has no bubble
           // left to keep it here, and leaving mid-sentence left nothing on screen to stop it with.
-          const busyNow = b || dying.length || tool || pen.held || now < actUntil || m.dragging || m.flung || hover || k.presence === 'in' || R.panel?.working || presence.working || R.voiceOut?.playing();
+          const busyNow = b || dying.length || tool || pen.held || now < actUntil || m.dragging || m.flung || hover || k.presence === 'in' || R.panel?.working || presence.working || R.voiceOut?.playing() || R.liveCall?.on;
           if (busyNow) presence.lastActive = now;
           const idleFor = presence.summoned ? presence.summonIdle : presence.idle;
           if (k.presence === 'shown' && now - presence.lastActive > idleFor) { presence.summoned = false; k.vanish(nextVariant()); }

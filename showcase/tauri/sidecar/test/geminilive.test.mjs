@@ -92,6 +92,8 @@ for (const msg of [
   const pCall = liveSystemPrompt({ name: 'Maya', userName: 'Fardin', includeTools: true });
   assert.match(pCall, /CAN see the user screen/);
   assert.match(pCall, /run_desktop_task/);
+  const pScreen = liveSystemPrompt({ name: 'Maya', userName: 'Fardin', includeTools: true, screenShare: true });
+  assert.match(pScreen, /incoming video frames/);
   assert.match(DESKTOP_TASK_TOOL.functionDeclarations[0].description, /screenshot|screen/i);
 }
 
@@ -322,8 +324,16 @@ function makeHarness() {
     toolResponse: { functionResponses: [{ id: 'tc1', name: 'run_desktop_task', response: { result: 'Opened Chrome.' } }] },
   });
 
+  // Live video screen-share frame streaming via realtimeInput.video.
+  assert.equal(call.sendVideoFrame(b64([255, 216, 255])), true);
+  assert.deepEqual(sockets[1].sent.at(-1), {
+    realtimeInput: { video: { mimeType: 'image/jpeg', data: b64([255, 216, 255]) } },
+  });
+  assert.equal(call.sendVideoFrame(''), false);
+
   call.stop();
   assert.equal(call.active, false);
+  assert.equal(call.sendVideoFrame(b64([1, 2])), false);
   assert.equal(sockets[1].closed, true);
 }
 

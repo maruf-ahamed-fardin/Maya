@@ -86,6 +86,27 @@ export const becauseOf = (kind) => ({
 /** Is it the user's quota (their limit, or out of credit) as opposed to a platform fault? */
 export const isQuota = (kind) => kind === 'limit' || kind === 'credit';
 
+/** Priority order for free-tier Gemini auto-rotation when one model hits its RPM/RPD limit. */
+export const GEMINI_QUOTA_CHAIN = ['gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.8-flash'];
+
+/** True when a failure only affects the specific model (not auth/credit/outage or whole non-Gemini accounts). */
+export function isModelScopedLimit(provider, kind) {
+  return kind === 'missing' || (provider === 'gemini' && (kind === 'limit' || kind === 'busy'));
+}
+
+/** Ordered fallback picks across runnable free-tier Gemini models (empty for non-Gemini providers). */
+export function freeQuotaBackups(provider, currentModel, runnableIds = []) {
+  if (provider !== 'gemini') return [];
+  const available = [...new Set([...runnableIds].filter(Boolean))];
+  const ordered = [
+    ...GEMINI_QUOTA_CHAIN.filter((id) => available.includes(id)),
+    ...available.filter((id) => !GEMINI_QUOTA_CHAIN.includes(id)),
+  ];
+  return ordered
+    .filter((id) => id !== currentModel)
+    .map((id) => ({ provider: 'gemini', model: id, spec: `gemini:${id}`, slot: 'quota' }));
+}
+
 /** The platforms (key: the provider) and single models (key: 'provider:model') that can't be used now, until when. */
 export function createLimits({ now = () => Date.now() } = {}) {
   const until = new Map(), kinds = new Map();

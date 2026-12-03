@@ -296,6 +296,81 @@ export const copyText = (text, askShell) => (LINUX ? askShell({ type: 'clipboard
   p.stdin?.end(String(text));
 }));
 
+export const MAX_SELECTION_CHARS = 12000;
+
+/** Reads plain text currently on the OS clipboard; returns '' when empty or unreadable. */
+export function readClipboardText(platform = process.platform, exec = execFile) {
+  const run = (cmd, args) => new Promise((res) => {
+    exec(cmd, args, { timeout: 4000, windowsHide: true, encoding: 'utf8', maxBuffer: 1024 * 1024 }, (err, stdout) => res(err ? null : String(stdout ?? '')));
+  });
+  if (platform === 'darwin') return run('pbpaste', []).then((s) => s ?? '');
+  if (platform === 'win32') {
+    return run('powershell', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; $t=Get-Clipboard -Raw; if ($null -ne $t) { [Console]::Out.Write($t) }']).then((s) => s ?? '');
+  }
+  return run('wl-paste', ['--no-newline']).then((s) => (s != null ? s : run('xclip', ['-o', '-selection', 'clipboard']).then((x) => (x != null ? x : run('xsel', ['-ob']).then((y) => y ?? '')))));
+}
+
+/** Simulates Cmd+C / Ctrl+C to copy whatever text is highlighted in the active window. */
+export function sendCopyKey(platform = process.platform, exec = execFile) {
+  const run = (cmd, args) => new Promise((res) => {
+    exec(cmd, args, { timeout: 2500, windowsHide: true }, (err) => res(!err));
+  });
+  if (platform === 'darwin') return run('osascript', ['-e', 'tell application "System Events" to keystroke "c" using command down']);
+  if (platform === 'win32') {
+    const ps = "$sig='[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk,byte bScan,uint dwFlags,UIntPtr dwExtraInfo);'; $k=Add-Type -MemberDefinition $sig -Name K -Namespace U -PassThru; $k::keybd_event(0x10,0,2,[UIntPtr]::Zero); $k::keybd_event(0x12,0,2,[UIntPtr]::Zero); $k::keybd_event(0x11,0,0,[UIntPtr]::Zero); $k::keybd_event(0x43,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 15; $k::keybd_event(0x43,0,2,[UIntPtr]::Zero); $k::keybd_event(0x11,0,2,[UIntPtr]::Zero)";
+    return run('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps]);
+  }
+  return run('xdotool', ['key', '--clearmodifiers', 'ctrl+c']);
+}
+
+const trimSelection = (raw) => {
+  const full = String(raw ?? '').replace(/\r\n/g, '\n');
+  const trimmed = full.trim();
+  if (!trimmed) return { text: '', truncated: false };
+  const truncated = full.length > MAX_SELECTION_CHARS;
+  return { text: truncated ? full.slice(0, MAX_SELECTION_CHARS) : full, truncated };
+};
+
+/**
+ * Grabs highlighted text from the focused app (saving and restoring the user's prior clipboard whenever a new
+ * selection was copied), or falls back cleanly to non-empty text already sitting on the clipboard.
+ */
+export async function grabSelectedText({
+  askShell,
+  copyShortcut = true,
+  platform = process.platform,
+  readClip = () => readClipboardText(platform),
+  writeClip = (t) => copyText(t, askShell),
+  triggerCopy = () => sendCopyKey(platform),
+  wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+} = {}) {
+  const before = await readClip().catch(() => '');
+  let after = before;
+  let copied = false;
+  if (copyShortcut) {
+    const sent = await triggerCopy().catch(() => false);
+    if (sent) {
+      await wait(90);
+      const next = await readClip().catch(() => '');
+      if (next && next !== before) {
+        after = next;
+        copied = true;
+      }
+    }
+  }
+  const { text, truncated } = trimSelection(copied ? after : before);
+  let restored = false;
+  if (copied && before !== undefined && before !== null) {
+    restored = await writeClip(before).catch(() => false);
+  }
+  return {
+    text,
+    truncated,
+    source: !text ? 'none' : copied ? 'selection' : 'clipboard',
+    restored,
+  };
+}
+
 // askShell: Linux asks the app itself for screenshots and copying ({type:'screenshot'|'clipboard', …} → its answer).
 /** GG Coder's side search for the sign-in in use, so a search's result pages never fill the main model's context: Claude
  *  Code's WebSearch on a Claude sign-in ({ cc, cwd }), Anthropic's server search on an Anthropic key ({ apiKey, baseUrl }),
@@ -435,6 +510,54 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     const dims = lastShot?.unmapped ? ` (it doesn't line up with the window on screen, so don't point or click by its pixels; use visible words)` : size ? shotUnits(...size, scale) : '';
     return { content: [{ type: 'text', text: `Screenshot of ${what}${dims}.` }, await imageBlock(file, 'image/jpeg')] };
   }
+  async function captureWinJpeg(file, maxPx = 1568) {
+    const cap = Math.max(256, Math.min(1920, Math.round(Number(maxPx) || 1568)));
+    const ps = [
+      'Add-Type -AssemblyName System.Windows.Forms,System.Drawing',
+      "Add-Type -Name D -Namespace RoamiesWin -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'",
+      '[RoamiesWin.D]::SetProcessDPIAware() | Out-Null',
+      '$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
+      '$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height',
+      '[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)',
+      `$s=[Math]::Min(1.0,${cap}.0/[Math]::Max($b.Width,$b.Height))`,
+      '$o=New-Object System.Drawing.Bitmap ([int]($b.Width*$s)),([int]($b.Height*$s))',
+      "$g=[System.Drawing.Graphics]::FromImage($o);$g.InterpolationMode='HighQualityBicubic';$g.DrawImage($i,0,0,$o.Width,$o.Height)",
+      '$o.Save($env:ROAMIES_SHOT,[System.Drawing.Imaging.ImageFormat]::Jpeg)',
+      "Write-Output ('{0} {1} {2} {3} {4}' -f $b.Width,$b.Height,$o.Width,$o.Height,([System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX/96))",
+    ].join(';');
+    const r = await run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { env: { ...process.env, ROAMIES_SHOT: file }, timeout: 5000 });
+    if (r.err) throw new Error('Screen capture failed.');
+    return r.stdout.trim().split(/\s+/).map(Number);
+  }
+  /** Lightweight compressed JPEG frame for Gemini Live real-time screen share; never mutates `lastShot` or `turn`. */
+  async function captureLiveFrame({ maxPx = 768, spec = 'screen' } = {}) {
+    const file = path.join(os.tmpdir(), `maya-live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.jpg`);
+    const cap = String(Math.max(256, Math.min(1280, Math.round(Number(maxPx) || 768))));
+    try {
+      let ok = false;
+      if (CAN_RUN) {
+        ok = await runHands(['capture', file, spec, cap], { timeout: 2200 }).then((r) => {
+          const line = r.stdout.trim().split('\n').pop();
+          return !r.err && !!line && JSON.parse(line)?.ok !== false;
+        }, () => false);
+      }
+      if (!ok && process.platform === 'win32') {
+        await captureWinJpeg(file, Number(cap));
+        ok = true;
+      }
+      if (!ok && LINUX) {
+        const res = await askShell({ type: 'screenshot', file });
+        ok = !!res?.ok;
+      }
+      if (!ok) return null;
+      const data = (await fs.readFile(file)).toString('base64');
+      return data ? { data, mimeType: 'image/jpeg' } : null;
+    } catch {
+      return null;
+    } finally {
+      fs.unlink(file).catch(() => {});
+    }
+  }
   // target: "screen", "front" (the window you're working in), an app name ("browser", "Safari", "Figma"),
   // or "window:<id>" from list_windows. Apps that are open but hidden or minimised are brought forward.
   async function screenshot({ target = 'screen' } = {}, ctx) {
@@ -447,24 +570,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     if (process.platform === 'win32') {
       // DPI-aware (or scaled displays capture only the top-left part), shrunk to Claude's 1568 px cap, and the
       // file path passed by environment variable so odd characters in it can't break the script.
-      const ps = [
-        'Add-Type -AssemblyName System.Windows.Forms,System.Drawing',
-        "Add-Type -Name D -Namespace RoamiesWin -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'",
-        '[RoamiesWin.D]::SetProcessDPIAware() | Out-Null',
-        '$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
-        '$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height',
-        '[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)',
-        '$s=[Math]::Min(1.0,1568.0/[Math]::Max($b.Width,$b.Height))',
-        '$o=New-Object System.Drawing.Bitmap ([int]($b.Width*$s)),([int]($b.Height*$s))',
-        "$g=[System.Drawing.Graphics]::FromImage($o);$g.InterpolationMode='HighQualityBicubic';$g.DrawImage($i,0,0,$o.Width,$o.Height)",
-        '$o.Save($env:ROAMIES_SHOT,[System.Drawing.Imaging.ImageFormat]::Jpeg)',
-        // Physical size, the image size and the screen's scale, so draw can turn its pixels into overlay points.
-        "Write-Output ('{0} {1} {2} {3} {4}' -f $b.Width,$b.Height,$o.Width,$o.Height,([System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX/96))",
-      ].join(';');
-      // -EncodedCommand (UTF-16LE base64): no quoting for Windows' command line to mangle.
-      const r = await run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { env: { ...process.env, ROAMIES_SHOT: file } });
-      if (r.err) throw new Error('Screen capture failed.');
-      const [pw, ph, iw, ih, sc] = r.stdout.trim().split(/\s+/).map(Number);
+      const [pw, ph, iw, ih, sc] = await captureWinJpeg(file, 1568);
       const scale = pointScale();
       lastShot = pw && iw && sc ? { ...shotMap([0, 0, pw / sc, ph / sc], iw, ih, scale), bounds: [0, 0, pw / sc, ph / sc], win: null, turn } : null;
       const data = (await fs.readFile(file)).toString('base64');
@@ -854,6 +960,16 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       name: 'take_screenshot',
       description: "Look at the screen, only for what words can't show (images, layout, colours). target: 'front' (the window they're in: the default for 'this' or 'here'), an app name ('browser', 'Figma'; works behind other windows), 'window:<id>' from list_windows, or 'screen' (only when it must be everything).",
       parameters: z.object({ target: z.string().optional() }), execute: screenshot,
+    },
+    {
+      name: 'read_selection',
+      description: 'Read currently highlighted/selected text in the front app (or text copied on the clipboard) WITHOUT taking a screenshot. Ideal when the user says "eta fix koro", "Bangla te bujhao", "translate this", "summarize this error", or asks about selected text/code.',
+      parameters: z.object({ copy_first: z.boolean().optional() }),
+      execute: async ({ copy_first = true } = {}) => {
+        const res = await grabSelectedText({ askShell, copyShortcut: copy_first });
+        if (!res.text) return 'No text is currently selected or on the clipboard.';
+        return `[From ${res.source}${res.truncated ? `, trimmed to ${MAX_SELECTION_CHARS} chars` : ''}]\n${res.text}`;
+      },
     },
     {
       name: 'pin_avatar',
@@ -1359,5 +1475,5 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
-  return { tools, hands, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn };
+  return { tools, hands, whereNow, frontNow, frontBounds, captureLiveFrame, grabSelection: (opts) => grabSelectedText({ askShell, ...opts }), ink: inkEvents, nextTurn: () => ++turn };
 }

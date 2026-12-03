@@ -2001,7 +2001,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         }
         Some("onboarding") => open_onboarding(app, msg.get("mode").and_then(Value::as_str)),
         Some("keybinds") => {
-            for (slot, which) in [(0usize, "summon"), (1, "snap"), (2, "list")] {
+            for (slot, which) in [(0usize, "summon"), (1, "snap"), (2, "list"), (3, "selection")] {
                 if let Some(accel) = msg.get(which).and_then(Value::as_str) {
                     if let Err(e) = set_hotkey(slot, accel) {
                         eprintln!("{which} shortcut {accel}: {e}");
@@ -2045,6 +2045,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         Some("wake_hold") => to_voice(app, &json!({ "cmd": "wake_hold", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
         // Full-duplex Live Call mode (Ctrl+Alt press toggles call ON/OFF; Ctrl+Shift+X also closes it; raw 16 kHz PCM streams directly to sidecar).
         Some("call_toggle_mode") => to_voice(app, &json!({ "cmd": "call_toggle_mode", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
+        Some("stt_mode") => to_voice(app, &json!({ "cmd": "stt_mode", "cloud": msg.get("cloud").and_then(Value::as_bool) == Some(true) })),
         Some("call_mode") => {
             let on = msg.get("on").and_then(Value::as_bool) == Some(true);
             set_call_close(on);
@@ -2104,7 +2105,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
 /// for binding to keys in the desktop's keyboard settings, the one kind of global shortcut Wayland lets every app
 /// have. None: a plain launch.
 fn cli_action(args: &[String]) -> Option<&'static str> {
-    const ACTIONS: [&str; 5] = ["summon", "list", "talk", "ask", "panel"];
+    const ACTIONS: [&str; 6] = ["summon", "list", "talk", "ask", "panel", "selection"];
     args.iter().skip(1).find_map(|a| ACTIONS.into_iter().find(|f| a.strip_prefix("--") == Some(*f)))
 }
 

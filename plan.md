@@ -64,6 +64,32 @@
 - [x] **Live Call Screen Vision & Desktop Task Handoff (`geminilive.mjs`, `sidekick.mjs`, `tools.mjs`):** Updated `liveSystemPrompt(includeTools: true)` and `DESKTOP_TASK_TOOL` so Live Call always invokes `run_desktop_task` for screen vision/tasks without interrupting Live Call audio; added Bangla/Banglish screen/task routing keywords; added Windows app display-name resolution (`resolveWinApp` in `tools.mjs`, fixing `"Google Chrome"` → `chrome`, `"VS Code"` → `code`, etc.).
 - [x] **Pure Toggle `Ctrl+Alt`, Voice Hang-Up & Global `Ctrl+Shift+X` Close (`voice.rs`, `main.rs`, `voice-win/src/main.rs`, `voice/main.swift`, `geminilive.mjs`, `sidekick.mjs`, `host.js`, `panel.js`):** Stopped `call_toggle_mode` from falling into Hold-to-Talk (`Phase::Holding`) on casual >250 ms presses (plus silent-hold fallback in `sidekick.mjs` for older helpers); added instant voice hang-up (`wantsCallEnd`: `"end call"`, `"hang up"`, `"call bondho koro"`, `"কল বন্ধ করো"`); registered global `Ctrl+Shift+X` (`call_close`) while Live Call is active; and allowed clean single-event `Ctrl+Alt` ON/OFF toggle without double-toggling or mic thrashing.
 
+- [x] **Live Call Pill Hide & 10s Task Speedup (`host.js`, `test/hostclick.test.mjs`, `sidekick.mjs`):** Fixed CSS inline `display: 'inline-flex'` overriding `[hidden]` so the top `● LIVE CALL` pill hides cleanly on `Ctrl+Shift+X` / `Ctrl+Alt` / voice hang-up; added live-task fast-execution directive in `sidekick.mjs` so Live Call `run_desktop_task` turns skip unrequested `draw` retry loops and `where` checks (cutting ~10.3s tasks to ~1.5–3s).
+
+---
+
+### Maya v2.0 — 5-Phase Feature Roadmap (Planned)
+
+#### Phase A: Foundation — 1-Click Auto-Updater & Free-Tier Quota Shield (~1.5–2h)
+- [x] **A1. 1-Click Signed Auto-Updater:** Generate official Tauri signing keypair (private key stored ONLY in GitHub Secret `TAURI_SIGNING_PRIVATE_KEY`), enable `createUpdaterArtifacts: true`, set `pubkey` + `endpoints` (GitHub Releases + `updates` branch fallback) in `tauri.conf.json`, bump app to `0.1.1`, and configure `release.yml` to auto-publish on `v*` tag pushes.
+- [x] **A2. Free-Tier Gemini Quota Shield:** Fix per-model `429 RESOURCE_EXHAUSTED` tracking in `limits.mjs` & `sidekick.mjs` (ban only the limited model, not the entire `gemini` provider), add automatic same-provider free Gemini rotation (`gemini-3.1-flash-lite` → `gemini-2.5-flash-lite` → `gemini-2.5-flash` → `gemini-3.8-flash`) + optional cross-provider backup (Groq/OpenRouter/Ollama) and always-visible limit status in Settings.
+
+#### Phase B: True Jarvis Live Call — Real-Time Screen Share & Live UI (~2.5–3h)
+- [x] **B1. Native Live Screen Share (`realtimeInput.video`):** Add an Eye/Share toggle on the `● LIVE CALL` pill that streams lightweight compressed JPEG frames of the active window directly over Gemini Live WebSocket (~1 fps or on speech onset) for sub-second visual answers without waiting for a separate Agent round-trip.
+- [x] **B2. Live Call Polish UI:** Add Mute Mic button on the floating pill, optional toggleable mini live-caption bubble (for code/URLs/commands), and real-time audio-reactive pulse/glow on the Maya neural sphere.
+
+#### Phase C: Bangla Mastery & Instant Daily Speed (~1.5–2h)
+- [x] **C1. Free Groq Whisper Large-v3-Turbo STT (Optional):** Add optional ultra-fast (~250 ms) cloud STT for Push-to-Talk & Wake Word turns so Bangla & Banglish transcription outside Live Call is 100% accurate.
+- [x] **C2. Smart Selection Helper:** Global shortcut / voice trigger that reads currently selected text/error from clipboard without taking a full screenshot (*"eta fix koro / Bangla te bujhao / translate koro"*).
+
+#### Phase D: Personal OS Automation (~2h)
+- [ ] **D1. 1-Command Routines / Modes:** User-configurable routines in `Maya/Data/routines.json` (*"Coding mode"*, *"Study mode"*, *"Morning brief"*) that chain app launches, Focus timer blocks, and briefing actions in one spoken phrase.
+- [ ] **D2. Interactive Coding / Study Tutor Mode:** Socratic mode using Maya's `draw` annotations to circle exact bug lines or problem areas on screen and give progressive hints instead of dumping full answers.
+
+#### Phase E: Connected Ecosystem & Mobile Remote (~3–4h)
+- [ ] **E1. 1-Click MCP Presets:** Pre-wired Settings cards for Gmail, Google Calendar, GitHub, and Notion/Obsidian over Maya's existing MCP runtime.
+- [ ] **E2. Free Private Telegram Bot Bridge:** Optional local long-polling Telegram bot inside `sidekick.mjs` locked strictly to the user's `allowedChatId` for remote reminders, Second Brain lookups, and background agent checks from phone.
+
 ---
 
 ## Commit Log & Notes

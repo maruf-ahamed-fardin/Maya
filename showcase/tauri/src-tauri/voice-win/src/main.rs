@@ -161,6 +161,30 @@ fn b64_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Encodes normalized mono float samples (`RATE` Hz) as a standard 44-byte RIFF/WAVE 16-bit PCM buffer.
+fn wav_encode_i16(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for &s in samples {
+        let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
 const TAP_LIMIT: f64 = 0.25;
 // A release must last this long to count, so one glitchy frame of key state can't end a session.
 const RELEASE_DEBOUNCE: f64 = 0.09;
@@ -279,6 +303,8 @@ struct Voice {
     wake_words: usize,
     // When on, a quick Ctrl+Alt tap toggles full-duplex live call mode instead of starting a one-shot hands-free take.
     call_toggle_mode: bool,
+    // When on (optional Groq Whisper), Push-to-Talk & wake takes emit recorded WAV to the sidecar alongside any Parakeet fallback.
+    cloud_stt: bool,
     tx: Sender<Ev>,
     t0: Instant,
 }
@@ -331,6 +357,7 @@ impl Voice {
             woke: false,
             wake_words: 0,
             call_toggle_mode: false,
+            cloud_stt: false,
             tx,
             t0: Instant::now(),
         }
@@ -584,10 +611,25 @@ impl Voice {
         self.tail_until = Some(self.now() + TAIL);
     }
 
-    // Mic off, then one last read of the whole take; its result ends the session.
+    // Mic off, then one last read of the whole take (or emit WAV for cloud STT); its result ends the session.
     fn close_take(&mut self, now: f64) {
         self.stop_audio();
         let audio = std::mem::take(&mut *self.buf.lock().unwrap());
+        if self.cloud_stt && self.spoke && !audio.is_empty() {
+            let wav = wav_encode_i16(&audio, RATE);
+            let area = self.ink.take();
+            let fallback = self.best.trim().to_string();
+            let ms = ((now - self.listen_at).max(0.0) * 1000.0).round() as u64;
+            let mut msg = json!({ "type": "ptt_audio", "wav": b64_encode(&wav), "fallback": fallback, "ms": ms });
+            if let Some(a) = area {
+                msg["area"] = a;
+            }
+            emit(msg);
+            self.best.clear();
+            self.report_empty = false;
+            self.finalize();
+            return;
+        }
         match &self.engine {
             Some(engine) if self.spoke && engine.send(Job { take: self.take, audio, last: true, wake: false }).is_ok() => self.final_until = Some(now + FINAL_TIMEOUT),
             _ => self.finalize(),
@@ -988,6 +1030,10 @@ impl Voice {
                 Some("call_toggle_mode") => {
                     self.call_toggle_mode = msg.get("on").and_then(Value::as_bool) == Some(true);
                     log(&format!("call toggle mode {}", if self.call_toggle_mode { "on" } else { "off" }));
+                }
+                Some("stt_mode") => {
+                    self.cloud_stt = msg.get("cloud").and_then(Value::as_bool) == Some(true);
+                    log(&format!("cloud stt {}", if self.cloud_stt { "on" } else { "off" }));
                 }
                 Some("call_mode") => {
                     if msg.get("on").and_then(Value::as_bool) == Some(true) {
@@ -1475,5 +1521,15 @@ mod tests {
         assert_eq!(v.phase, Phase::Idle);
         assert!(v.source.is_none());
         let _ = std::fs::remove_file(wav);
+    }
+
+    #[test]
+    fn wav_encode_i16_writes_valid_riff_header() {
+        let wav = wav_encode_i16(&[0.0, 0.5, -0.5], 16000);
+        assert_eq!(wav.len(), 44 + 6);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(u32::from_le_bytes([wav[40], wav[41], wav[42], wav[43]]), 6);
     }
 }

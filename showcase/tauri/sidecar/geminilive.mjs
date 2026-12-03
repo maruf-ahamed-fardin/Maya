@@ -84,7 +84,7 @@ export function canUseFastLive({
 }
 
 /** Concise spoken companion system prompt for Gemini Live API sessions. */
-export function liveSystemPrompt({ name = 'Maya', style = '', userName = '', live = null, facts = [], includeTools = false } = {}) {
+export function liveSystemPrompt({ name = 'Maya', style = '', userName = '', live = null, facts = [], includeTools = false, screenShare = false } = {}) {
   const lines = [
     `You are ${name}, a desktop AI companion speaking out loud in real-time voice.`,
     style ? `Personality: ${style}` : '',
@@ -92,9 +92,11 @@ export function liveSystemPrompt({ name = 'Maya', style = '', userName = '', liv
     'Reply naturally like a smart, warm human friend in 1 to 2 concise spoken sentences unless they explicitly ask for more detail.',
     'Match the user language naturally (Bangla, Banglish, or English).',
     'Never output markdown, bullet lists, asterisks, URLs, file paths, or bracketed stage directions.',
-    includeTools
-      ? 'You CAN see the user screen, inspect open windows, click or type in apps, open websites or apps, edit files, run commands, search the web, manage reminders, and draw on screen by calling the run_desktop_task tool. Whenever the user asks what is on their screen, asks you to look at something, or commands you to do any computer task, NEVER say you cannot see the screen or cannot perform tasks — IMMEDIATELY call run_desktop_task with their exact request, then briefly tell them what you saw or did.'
-      : '',
+    screenShare
+      ? 'Live screen sharing is ON: incoming video frames show the user current screen in real time — read them directly for visual questions before speaking! Only call run_desktop_task when you need to click, type, scroll, open apps/URLs, edit files, run commands, or draw.'
+      : includeTools
+        ? 'You CAN see the user screen (either directly if live screen-share video frames arrive, or via run_desktop_task), inspect open windows, click or type in apps, open websites or apps, edit files, run commands, search the web, manage reminders, and draw on screen. Whenever the user asks what is on their screen or commands any computer task, NEVER say you cannot see the screen or cannot perform tasks — answer from live video frames if visible, otherwise IMMEDIATELY call run_desktop_task with their exact request.'
+        : '',
   ].filter(Boolean);
   const topFacts = (Array.isArray(facts) ? facts : []).filter(Boolean).slice(-6);
   if (topFacts.length) lines.push(`Context you remember about the user: ${topFacts.join('; ')}.`);
@@ -676,6 +678,21 @@ export class GeminiLiveCall {
       this.ws.send(JSON.stringify({
         realtimeInput: {
           audio: { mimeType: `audio/pcm;rate=${rate}`, data: pcmBase64 },
+        },
+      }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Stream a live compressed JPEG screen frame over Gemini Live WebSocket (`realtimeInput.video`). */
+  sendVideoFrame(jpegBase64, mimeType = 'image/jpeg') {
+    if (!this._active || !this._ready || !this.ws || !jpegBase64) return false;
+    try {
+      this.ws.send(JSON.stringify({
+        realtimeInput: {
+          video: { mimeType, data: jpegBase64 },
         },
       }));
       return true;

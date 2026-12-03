@@ -6,8 +6,12 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const noop = () => {};
-const calls = [], timers = [];
-const el = () => new Proxy({ style: {}, setAttribute: noop, addEventListener: noop, focus: noop }, { get: (t, k) => (k in t ? t[k] : noop) });
+const calls = [], timers = [], created = [];
+const el = () => {
+  const node = new Proxy({ style: {}, setAttribute: noop, addEventListener: noop, appendChild: noop, focus: noop, getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }) }, { get: (t, k) => (k in t ? t[k] : noop) });
+  created.push(node);
+  return node;
+};
 let over = false; // whether the page has something clickable under the cursor
 const window = {
   __TAURI__: { core: { invoke: (cmd, args) => { calls.push([cmd, args]); return Promise.resolve(true); } } },
@@ -70,4 +74,32 @@ console.log('host click-through tests: passed');
   assert.equal(hidden, 2, 'turning it off leaves the Roamie alone');
   delete window.Roamie.notch;
   console.log('host capsule-summon tests: passed');
+}
+
+// Regression: inline display:'inline-flex' overrode [hidden]; also verifies Mute, Share, Captions & live mic sphere level.
+{
+  window.Roamie.voiceOut = { playing: () => false, stop: noop, warm: noop };
+  window.__roamieHost({ kind: 'live_call', on: true, status: 'listening', muted: false, screenShare: true, captions: true, voiceprint: false });
+  const pill = created.find((n) => n.id === 'maya-call-pill');
+  const captions = created.find((n) => n.id === 'maya-call-captions');
+  assert.ok(pill && captions, 'call pill and caption bar created');
+  assert.equal(pill.hidden, false);
+  assert.equal(pill.style.display, 'inline-flex');
+  assert.equal(window.Roamie.liveCall.on, true);
+  assert.equal(window.Roamie.liveCall.muted, false);
+  window.__roamieHost({ kind: 'voice', type: 'level', v: 0.75 });
+  assert.ok(window.Roamie.liveCall.mic() >= 0.7, 'mic level exposed for sphere pulse');
+  window.__roamieHost({ kind: 'live_caption', inText: 'Amar screen dekho', outText: 'Dekhtechi!', captions: true });
+  assert.equal(captions.hidden, false);
+  assert.match(captions.textContent, /You: Amar screen dekho/);
+  assert.match(captions.textContent, /Maya: Dekhtechi!/);
+  window.__roamieHost({ kind: 'live_call', on: true, status: 'listening', muted: true, screenShare: false, captions: false });
+  assert.equal(window.Roamie.liveCall.muted, true);
+  assert.equal(window.Roamie.liveCall.mic(), 0);
+  assert.equal(captions.hidden, true);
+  window.__roamieHost({ kind: 'live_call', on: false });
+  assert.equal(pill.hidden, true);
+  assert.equal(pill.style.display, 'none', 'ending Live Call sets display:none so the pill actually hides');
+  assert.equal(window.Roamie.liveCall.on, false);
+  console.log('host live-call pill hide & B2 UI tests: passed');
 }
