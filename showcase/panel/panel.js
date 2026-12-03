@@ -369,6 +369,7 @@
           btn('Show list', () => act('list', true), { k: 'list' }),
           state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
           btn('Ask about selection', () => act('selection', true), { k: 'selection', disabled: state.busy, title: 'Read highlighted text or clipboard without taking a screenshot' }),
+          btn(state.tutorMode ? 'Tutor: On' : 'Tutor Mode', () => act('tutormode'), { kind: state.tutorMode ? 'primary' : 'ghost', k: 'tutormode', title: 'Socratic hints & on-screen circling instead of dumping answers' }),
           state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
           mac ? null : btn(`Show ${state.name}`, () => act('show', true), { k: 'show' }))),
       state.recentActivity === false ? null : recentList(),
@@ -1037,14 +1038,26 @@
   // Things I do on my own through the day.
   function routinesTab() {
     const f = state.focus;
+    const routines = state.routines ?? [];
     return { body: [
       group(null, 'Things I do on my own through the day.', null,
+        toggle('Tutor Mode (Socratic hints)', 'Highlight issues on screen with draw and guide step by step instead of dumping full answers.', !!state.tutorMode, () => act('tutormode'), 'tutormode'),
         state.brief ? toggle('Morning briefing', 'The first time you talk to me each day, I start with what’s due.', state.brief.on, () => act('morningbrief'), 'morningbrief') : null,
         state.brief?.on && state.brief.canTodoist ? toggle('Include Todoist', 'I read your Todoist window (opening it if needed). Stay signed in.', state.brief.todoist, () => act('brieftodoist'), 'brieftodoist') : null,
         f ? el('div', { className: 'setting' },
           el('span', {}, f.until ? 'Focus block running' : 'Focus distractions',
             el('small', { className: 'wrap', textContent: f.until ? `Until ${new Date(f.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${f.task ? ` · ${f.task}` : ''}` : `Say “focus for 30 minutes”. I watch for: ${f.list.slice(0, 4).join(', ')}${f.list.length > 4 ? '…' : ''}` })),
           f.until ? link('Stop', () => act('focusstop'), { k: 'focusstop', aria: 'Stop the focus block' }) : link('Edit', () => act('distractions'), { k: 'distractions', aria: 'Edit the distraction list' })) : null),
+      group('1-Command Routines', 'Saved in Maya/Data/routines.json — run by voice trigger or click.', routines.length || null,
+        routines.length ? el('ul', { className: 'list', 'aria-label': 'Routines' }, routines.map((r) => el('li', { className: 'item mem' },
+          el('span', { className: 'text', dir: 'auto', title: r.summary }, r.name,
+            el('small', { textContent: `Say “${r.trigger}” · ${r.summary}` })),
+          el('span', { className: 'row-btns' },
+            link('Run', () => act(`routine:run:${r.id}`, true), { k: `routine:run:${r.id}`, aria: `Run ${r.name}` }),
+            armed('Remove', 'Confirm', `routine:remove:${r.id}`, `routine:remove:${r.id}`, `Remove ${r.name}`))))) : el('p', { className: 'empty', textContent: 'No routines yet.' }),
+        el('div', { className: 'links' },
+          link('Add routine…', () => act('routine:ask', true), { k: 'routine:ask' }),
+          link('Restore defaults', () => act('routine:reset'), { k: 'routine:reset' }))),
       jobGroup(),
     ] };
   }

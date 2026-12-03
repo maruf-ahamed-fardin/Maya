@@ -51,6 +51,7 @@ import { becauseOf, createLimits, firstFree, freeQuotaBackups, isModelScopedLimi
 import { SLOTS, geminiNoThinkOptions, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES, fishVoiceId } from './fish.mjs';
+import { DEFAULT_ROUTINES, describeRoutine, executeRoutine, loadRoutines, matchRoutine, normalizeRoutine, saveRoutines, slugifyRoutineId } from './routines.mjs';
 import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_PITCH, GEMINI_VOICES } from './gemini.mjs';
 import { GeminiLiveCall, GeminiLiveClient, canUseFastLive, liveSystemPrompt, wantsCallEnd } from './geminilive.mjs';
 import { GROQ_STT_KEY_URL, STT_LANGS, checkGroqKey, transcribeWithGroq } from './stt.mjs';
@@ -140,7 +141,7 @@ const DEFAULTS = {
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
   efforts: { default: 'off' }, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
-  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: true, liveVoice: true, liveFast: true, callToggle: true, callCaptions: true, voiceprintOn: false, voiceprintStrictness: 'balanced', setupVersion: 0, size: 'default', look: 'maya', introDone: false,
+  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, tutorMode: false, wakeWord: true, liveVoice: true, liveFast: true, callToggle: true, callCaptions: true, voiceprintOn: false, voiceprintStrictness: 'balanced', setupVersion: 0, size: 'default', look: 'maya', introDone: false,
   replies: 'voice', // 'voice': spoken (with Gemini, Fish Audio or VoiceStudio) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
   sttEngine: 'local', // 'local' (Parakeet) or 'groq' (Whisper Large-v3-Turbo for Bangla/Banglish PTT & Wake)
@@ -225,6 +226,48 @@ let routed = null, defaultPick = null;
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
 const saveConfig = () => writeJson(CONFIG_PATH, savedConfig(), { backup: true });
+
+const TOOLS_ROUTINES_PATH = path.join(DATA_DIR, 'routines.json');
+let routinesList = loadRoutines(TOOLS_ROUTINES_PATH, { home: HOME });
+
+function setTutorMode(on, { quiet = false } = {}) {
+  const next = !!on;
+  if (config.tutorMode !== next) {
+    config.tutorMode = next;
+    saveConfig();
+    agentStale = true;
+    menu();
+  }
+  if (!quiet) say(next ? 'Tutor mode on — I’ll highlight spots on screen and guide you with progressive hints.' : 'Tutor mode off — back to direct answers.', 'happy');
+  return next;
+}
+
+async function runRoutineNow(routine, { byTool = false } = {}) {
+  if (!routine) return { ok: false, ran: [], blocked: ['Routine not found.'], summary: 'Routine not found.' };
+  const openTool = tools.find((t) => t.name === 'open');
+  let wantedBrief = false;
+  const res = await executeRoutine(routine, {
+    home: HOME,
+    openTarget: async (target) => {
+      if (openTool) await openTool.execute({ target });
+      else openUrl(target);
+    },
+    startFocus: (m, t) => startFocus(m, t),
+    setTutor: (on) => setTutorMode(on, { quiet: true }),
+    runBrief: async () => { wantedBrief = true; },
+  });
+  logLine('routine_run', { id: routine.id, ok: res.ok, steps: res.ran.length });
+  if (wantedBrief && !byTool) {
+    const noteText = res.ran.filter((x) => x !== 'started briefing').join(', ');
+    enqueue(`(System, not ${userName}: they just ran the "${routine.name}" routine${noteText ? ` (${noteText})` : ''}. Deliver a concise morning briefing of their open commitments, today's overdue/due items, and suggest a first focus step in 2–4 sentences.)`, { interrupt: true });
+    return res;
+  }
+  if (!byTool) say(res.summary, res.ok ? 'happy' : 'concerned');
+  return res;
+}
+
+const toolsRoutinesList = () => routinesList;
+void toolsRoutinesList;
 
 // ---------- spoken replies (Fish Audio, Gemini or VoiceStudio) ----------
 // The key is the user's own: in the Keychain (macOS), DPAPI-encrypted (Windows) or the desktop's keyring (Linux),
@@ -1023,6 +1066,74 @@ if (process.platform === 'linux' && HANDS_OK) tools.push({
     return lines.join('\n');
   },
 });
+tools.push(
+  {
+    name: 'list_routines',
+    description: 'List saved 1-command routines/modes (e.g. Coding Mode, Study Mode, Morning Brief) with their voice triggers and steps.',
+    parameters: z.object({}),
+    execute: async () => routinesList.map((r) => `- ${r.name} (id: ${r.id}, trigger: "${r.trigger}"): ${describeRoutine(r)}`).join('\n') || 'No routines configured.',
+  },
+  {
+    name: 'run_routine',
+    description: 'Run a configured 1-command routine/mode by name or trigger (e.g. "coding mode", "study mode", "morning brief"). Validates every launch target safely.',
+    parameters: z.object({ name: z.string().min(1).max(80) }),
+    execute: async ({ name }) => {
+      const r = matchRoutine(name, routinesList) ?? routinesList.find((x) => x.id === slugifyRoutineId(name) || x.name.toLowerCase() === name.trim().toLowerCase());
+      if (!r) return `No routine matched "${name}". Available: ${routinesList.map((x) => x.name).join(', ')}.`;
+      const res = await runRoutineNow(r, { byTool: true });
+      if (r.steps?.some((s) => s.kind === 'brief')) {
+        return `${res.summary}\nOpen commitments:\n${commitmentsText() || 'None.'}`;
+      }
+      return res.summary;
+    },
+  },
+  {
+    name: 'save_routine',
+    description: 'Create or update a 1-command routine saved in routines.json. Steps may use kind "open" (app name or https URL), "focus" (minutes 5-240 + optional task), "tutor" (on: true/false), or "brief".',
+    parameters: z.object({
+      name: z.string().min(1).max(60),
+      trigger: z.string().max(80).optional(),
+      description: z.string().max(180).optional(),
+      steps: z.array(z.object({
+        kind: z.enum(['open', 'focus', 'tutor', 'brief']),
+        target: z.string().max(300).optional(),
+        minutes: z.number().optional(),
+        task: z.string().max(120).optional(),
+        on: z.boolean().optional(),
+      })).min(1).max(8),
+    }),
+    execute: async (args) => {
+      const norm = normalizeRoutine(args, { home: HOME });
+      const idx = routinesList.findIndex((x) => x.id === norm.id);
+      const next = idx >= 0 ? routinesList.map((x, i) => (i === idx ? norm : x)) : [...routinesList, norm];
+      routinesList = await saveRoutines(TOOLS_ROUTINES_PATH, next, { home: HOME });
+      menu();
+      return `Saved routine "${norm.name}" (${describeRoutine(norm)}). Trigger it anytime by saying "${norm.trigger}".`;
+    },
+  },
+  {
+    name: 'remove_routine',
+    description: 'Delete a saved routine by id or name.',
+    parameters: z.object({ id: z.string().min(1).max(60) }),
+    execute: async ({ id }) => {
+      const slug = slugifyRoutineId(id);
+      const next = routinesList.filter((r) => r.id !== id && r.id !== slug && r.name.toLowerCase() !== id.trim().toLowerCase());
+      if (next.length === routinesList.length) return `No routine named "${id}".`;
+      routinesList = await saveRoutines(TOOLS_ROUTINES_PATH, next, { home: HOME });
+      menu();
+      return `Removed routine "${id}".`;
+    },
+  },
+  {
+    name: 'set_tutor_mode',
+    description: 'Turn Interactive Coding & Study Tutor Mode on or off. When on, Maya highlights bugs or key concepts on screen with draw and gives progressive hints instead of dumping full answers.',
+    parameters: z.object({ on: z.boolean() }),
+    execute: async ({ on }) => {
+      setTutorMode(on, { quiet: true });
+      return on ? 'Tutor Mode is now ON (progressive hints + on-screen annotations).' : 'Tutor Mode is now OFF (direct answers restored).';
+    },
+  },
+);
 let requestNo = 0; // the request being answered (nextTurn), for holdAfterLaunch
 holdAfterLaunch(tools, () => requestNo);
 leanTools(tools); // short schemas for the model (lean.mjs)
@@ -1155,7 +1266,8 @@ const livePrompt = (context = '') => {
   const turn = `Live state (current as of this moment):
 ${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
-- Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.selection} (ask about selection), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}; ask about selection ${keyWords(keys().selection)}` : ''}. Selected text or copied errors can also be read directly with read_selection without taking a screenshot.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Roamies app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
+- Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.selection} (ask about selection), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}; ask about selection ${keyWords(keys().selection)}` : ''}. Selected text or copied errors can also be read directly with read_selection without taking a screenshot.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Roamies app, which isn\'t running here; draw there with x, y from a screenshot.'}
+${config.tutorMode ? '- TUTOR MODE IS ON (Socratic Coding & Study Coach): Inspect their selected code, error, or problem on screen first (use read_selection, take_screenshot, or read_window). Do NOT dump complete corrected code or final solutions right away unless they explicitly ask ("direct answer dao" / "give full solution"). Instead: (1) highlight or circle the exact bug line, formula, or mistake on screen using draw (ring, frame, label, point) or math breakdown when helpful, (2) explain the underlying concept briefly, and (3) offer ONE progressive hint plus one short guiding question.' : '- Tutor Mode is off (when asked "hint dao" or "direct answer diyo na", switch to progressive Socratic hints and circle the spot on screen with draw, or toggle set_tutor_mode).'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
 ${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${facts.length} most relevant of ${total})` : ''}:\n${facts.map((f) => `- ${f.id}: ${f.text}`).join('\n')}` : `You don't know anything lasting about ${userName} yet.`}${working ? `\n${working}` : ''}${scheduled ? `\nScheduled jobs (update_job changes them):\n${scheduled}` : ''}${learned ? `\nSkills you've learned (use_skill reads the steps):\n${learned}` : ''}`;
   return { turn, memory };
@@ -1342,6 +1454,24 @@ let credsBaseUrl;
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
+  const raw = String(text ?? '').trim();
+  if (!news && !intro && !raw.startsWith('(') && !image) {
+    if (/^(?:turn\s+on\s+|enable\s+|start\s+)?tutor\s*mode(?:\s+on|\s+chalu\s+koro|\s+start)?$/i.test(raw)) {
+      setTutorMode(true);
+      return Promise.resolve();
+    }
+    if (/^(?:(?:turn\s+off|disable|stop|exit)\s+tutor\s*mode|tutor\s*mode\s+off|tutor\s*mode\s+bondho\s+koro)$/i.test(raw)) {
+      setTutorMode(false);
+      return Promise.resolve();
+    }
+    if (/\b(hint dao|direct answer diyo na|socratic|tutor mode on)\b/i.test(raw) && !config.tutorMode) {
+      setTutorMode(true, { quiet: true });
+    }
+    if (raw.split(/\s+/).length <= 6) {
+      const matched = matchRoutine(raw, routinesList);
+      if (matched) return runRoutineNow(matched);
+    }
+  }
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
   running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter)).catch((e) => console.error('prompt', e))
@@ -2778,7 +2908,9 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => isQuota(l.kind) || l.kind === 'busy').map((l) => ({ label: l.key.includes(':') ? modelName(l.key.split(':').slice(1).join(':')) : (PROVIDER_LABELS[l.key] ?? l.key), until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && (/^backup/.test(routed.slot ?? '') || routed.slot === 'quota') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite, tutorMode: !!config.tutorMode,
+    routines: routinesList.map((r) => ({ id: r.id, name: r.name, trigger: r.trigger, description: r.description || describeRoutine(r), summary: describeRoutine(r) })),
+    hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => isQuota(l.kind) || l.kind === 'busy').map((l) => ({ label: l.key.includes(':') ? modelName(l.key.split(':').slice(1).join(':')) : (PROVIDER_LABELS[l.key] ?? l.key), until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && (/^backup/.test(routed.slot ?? '') || routed.slot === 'quota') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     intro: !!intro,
@@ -3145,6 +3277,29 @@ async function onMenu(id, via) {
   else if (id === 'gamemode' && HANDS_OK) { config.gameSidebar = config.gameSidebar === false; saveConfig(); menu(); gameModeTick().catch(() => {}); }
   else if (/^volume:\d{1,3}$/.test(id)) { config.volume = Math.min(100, Number(id.slice(7))); saveConfig(); ui({ kind: 'volume', v: volumeNow() / 100 }); menu(); }
   else if (id === 'sound') { config.sound = !config.sound; saveConfig(); ui({ kind: 'sound', on: config.sound }); voiceConfig(); menu(); }
+  else if (id === 'tutormode') setTutorMode(!config.tutorMode);
+  else if (id.startsWith('routine:run:')) {
+    const r = routinesList.find((x) => x.id === id.slice(12));
+    if (r) await runRoutineNow(r);
+  }
+  else if (id.startsWith('routine:remove:')) {
+    const rid = id.slice(15);
+    const next = routinesList.filter((x) => x.id !== rid);
+    if (next.length !== routinesList.length) {
+      routinesList = await saveRoutines(TOOLS_ROUTINES_PATH, next, { home: HOME });
+      panelNote('Routine removed.');
+      menu();
+    }
+  }
+  else if (id === 'routine:reset') {
+    routinesList = await saveRoutines(TOOLS_ROUTINES_PATH, DEFAULT_ROUTINES.map((r) => ({ ...r, steps: r.steps.map((s) => ({ ...s })) })), { home: HOME });
+    panelNote('Default routines restored.');
+    menu();
+  }
+  else if (id === 'routine:ask') {
+    const spec = await ask({ placeholder: 'Describe a routine (e.g. "Work mode: open Chrome and Notion, 50m focus")' });
+    if (spec?.trim()) enqueue(`Create and save a routine for me using save_routine: ${spec.trim()}`, { interrupt: true });
+  }
   else if (id === 'lite') {
     config.lite = !config.lite; saveConfig(); agentStale = true; menu();
     say(config.lite ? 'Lite mode on. I\'ll stick to talking, your list, opening things and web search.' : 'Lite mode off. Everything\'s back on.', 'happy');
